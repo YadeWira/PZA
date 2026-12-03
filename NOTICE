@@ -24,6 +24,17 @@ choices (Jean-loup Gailly and Mark Adler, the zlib license), miniz (Rich
 Geldreich, MIT), libdeflate (Eric Biggers, MIT) and zopfli (Google, Apache
 2.0); their notices are in vendor/ppa/NOTICE.
 
+Context-mixing model
+--------------------
+
+pas/pzazpaq.pas is a port to FreePascal of the parts of libzpaq 7.12 (of
+zpaq 7.15, http://mattmahoney.net/dc/zpaq.html) that compress one block:
+the ZPAQL machine, the components, the predictor and the arithmetic coder;
+pas/pzazpaqtab.inc holds libzpaq's tables, copied by tools/gen_zpaqtab.py.
+libzpaq is by Matt Mahoney, released into the public domain ("I, Matt
+Mahoney, release this software into the public domain. This applies
+worldwide."). The port writes the same blocks as libzpaq, byte for byte.
+
 Test samples
 ------------
 

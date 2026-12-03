@@ -34,7 +34,7 @@ V="-Fuvendor/ppa/pas -Fivendor/ppa/pas -Fo$OUT/c"
 $FPC -B -O3 -dPZA_FAST -dPPA_FAST $V -Fu"$HERE/pas" -FU"$OUT/rel" -o"$OUT/pza$EXE" "$HERE/pas/pza.pas" > "$OUT/fpc.log" 2>&1 \
   || { cat "$OUT/fpc.log"; exit 1; }
 cp "$OUT/fpc.log" "$OUT/fpc-pza.log"
-for t in test_blake3 test_format probe_deflate; do
+for t in test_blake3 test_format probe_deflate test_zpaq; do
   $FPC -O1 $V -Fu"$HERE/pas" -Fi"$HERE/pas" -FU"$OUT/tests/u" -o"$OUT/tests/$t$EXE" "$HERE/pas/tests/$t.pas" > "$OUT/fpc.log" 2>&1 \
     || { cat "$OUT/fpc.log"; exit 1; }
 done
