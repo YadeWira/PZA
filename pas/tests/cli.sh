@@ -1,0 +1,50 @@
+#!/bin/bash
+# The command line: exit codes, naming, refusals, --json, t, list, info,
+# selftest, report, -n, --clean-temps. Exit 1 at the first failure.
+set -u
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+PZA=${PZA:-$HERE/build/pza}
+W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT
+cd "$W"
+n=0
+ok()   { n=$((n + 1)); echo "ok   $1"; }
+fail() { echo "FAIL $1"; exit 1; }
+rc()   { "$@" > out.txt 2> err.txt; echo $?; }
+expect() { local want=$1 what=$2; shift 2; local got; got=$(rc "$@"); [ "$got" = "$want" ] && ok "$what (exit $want)" || { cat err.txt; fail "$what: exit $got, want $want"; }; }
+
+cp "$HERE/tests/samples/text6.gz" a.gz
+cp "$HERE/tests/samples/mixed.zip" b.zip
+: > c.bin
+
+expect 0 "a two files"             "$PZA" a a.gz b.zip
+[ -f a.gz.pza ] && [ -f b.zip.pza ] && ok "outputs named FILE.pza" || fail "outputs"
+expect 1 "a refuses an existing output" "$PZA" a a.gz
+expect 0 "a -f replaces it"        "$PZA" a -f a.gz
+expect 0 "a takes an empty file"    "$PZA" a c.bin
+expect 2 "unknown command"         "$PZA" zz a.gz
+expect 2 "unknown option"          "$PZA" a --zz a.gz
+expect 2 "--cpu=avx2 refused"      "$PZA" a --cpu=avx2 a.gz
+expect 0 "t"                       "$PZA" t a.gz.pza b.zip.pza
+expect 0 "list"                    "$PZA" list a.gz.pza
+expect 0 "info on a file and its .pza"    "$PZA" info a.gz a.gz.pza
+expect 0 "x -o"                    "$PZA" x a.gz.pza -o back.gz
+cmp -s a.gz back.gz && ok "x gives the original" || fail "x output differs"
+expect 1 "x refuses an existing output" "$PZA" x a.gz.pza -o back.gz
+head -c 300 a.gz.pza > bad.pza
+expect 1 "x of a truncated .pza"   "$PZA" x bad.pza -o bad.gz
+[ ! -e bad.gz ] && ok "nothing written for it" || fail "bad.gz written"
+expect 1 "t of a truncated .pza"   "$PZA" t bad.pza
+"$PZA" t --json a.gz.pza b.zip.pza > j.txt && python3 -c 'import json,sys; [json.loads(l) for l in open("j.txt")]' \
+  && ok "--json lines parse" || fail "--json"
+expect 0 "-n writes nothing"       "$PZA" a -n -o dry.pza a.gz
+[ ! -e dry.pza ] && ok "no dry.pza" || fail "dry run wrote"
+expect 0 "selftest"                "$PZA" selftest
+expect 0 "report without a file"   "$PZA" report
+expect 2 "report --with-file without a file" "$PZA" report --with-file
+touch .pza-tmp-99999-1
+python3 -c 'import os,time; t=time.time()-7200; os.utime(".pza-tmp-99999-1",(t,t))'
+expect 0 "--clean-temps"           "$PZA" a -f --clean-temps a.gz
+[ ! -e .pza-tmp-99999-1 ] && ok "old temporary deleted" || fail "temporary left"
+expect 0 "--version"               "$PZA" --version
+echo "$n checks passed"
