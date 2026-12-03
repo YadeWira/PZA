@@ -2,7 +2,7 @@
 # the command line's checks, the selftest and the round trip of every
 # sample in tests/doc, and records the SHA-256 of every sample's .pza
 # (.github/test.sh); the last job checks they are the same bytes
-# everywhere. (Adapted from POA's; libpza and its C part come later.)
+# everywhere. (Adapted from POA's and PPA's; the C part is vendor/ppa's deflate engine.)
 name: CI
 
 # Branches only: a tag's commit was already tested on its branch, and the
@@ -30,6 +30,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fpc
       - name: Test
         run: sh .github/test.sh
+      # the C part must build with clang too (a release may build it so)
+      - name: The C part with clang
+        run: sudo apt-get install -y clang && CC=clang sh pas/build_c.sh build/clang-c
       - uses: actions/upload-artifact@v4
         with:
           name: hash-linux-x64
@@ -43,6 +46,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fpc
       - name: Test
         run: sh .github/test.sh
+      # the C part must build with clang too (a release may build it so)
+      - name: The C part with clang
+        run: sudo apt-get install -y clang && CC=clang sh pas/build_c.sh build/clang-c
       - uses: actions/upload-artifact@v4
         with:
           name: hash-linux-arm64
@@ -62,6 +68,7 @@ jobs:
       - name: Test
         env:
           FPC: /tmp/fpc-i386/fpc
+          CC: gcc -m32
         run: sh .github/test.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -94,10 +101,14 @@ jobs:
           $fpc = Get-ChildItem C:\FPC -Recurse -Filter fpc.exe | Select-Object -First 1
           if (-not $fpc) { throw 'fpc.exe not found after the installer' }
           Split-Path $fpc.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding ascii
+      - name: Install the C compiler (MSYS2's MinGW-w64 gcc)
+        shell: pwsh
+        run: C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed mingw-w64-x86_64-gcc
       - name: Test
         shell: bash
         env:
           FPC: fpc -Px86_64
+          CC: /c/msys64/mingw64/bin/gcc
         run: sh .github/test.sh
       - uses: actions/upload-artifact@v4
         with:
@@ -125,10 +136,14 @@ jobs:
           $fpc = Get-ChildItem C:\FPC -Recurse -Filter fpc.exe | Select-Object -First 1
           if (-not $fpc) { throw 'fpc.exe not found after the installer' }
           Split-Path $fpc.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding ascii
+      - name: Install the C compiler (MSYS2's MinGW-w64 gcc)
+        shell: pwsh
+        run: C:\msys64\usr\bin\pacman.exe -S --noconfirm --needed mingw-w64-i686-gcc
       - name: Test
         shell: bash
         env:
           FPC: fpc -Pi386
+          CC: /c/msys64/mingw32/bin/gcc
         run: sh .github/test.sh
       - uses: actions/upload-artifact@v4
         with:

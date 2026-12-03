@@ -23,6 +23,12 @@ for f in tests/samples/*; do
   cmp -s "$f" "$D/x/$n" || { echo "FAIL: $n does not come back"; exit 1; }
 done
 echo "every sample back"
+# vendor/ppa's golden streams through the engine as PZA builds it: each
+# recipe's kind and size must be the same on every platform
+"$T/probe_deflate" vendor/ppa/tests/recipes/*.raw | sed 's/, [0-9]* ms$//' > "$OUT/recipes.txt"
+"$T/probe_deflate" -z vendor/ppa/tests/recipes/*.zlib | sed 's/, [0-9]* ms$//' >> "$OUT/recipes.txt"
+if grep -v ': kind ' "$OUT/recipes.txt"; then echo "FAIL: a golden stream not rebuilt"; exit 1; fi
+echo "golden streams: $(wc -l < "$OUT/recipes.txt") rebuilt"
 python3 -c '
 import hashlib, os, sys
 d = sys.argv[1]
@@ -30,5 +36,6 @@ for n in sorted(os.listdir(d)):
     p = os.path.join(d, n)
     if os.path.isfile(p):
         print(hashlib.sha256(open(p, "rb").read()).hexdigest(), n)
-' "$D" > hash.txt
+ ' "$D" > hash.txt
+echo "$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$OUT/recipes.txt") golden-recipes" >> hash.txt
 echo "hash.txt: $(wc -l < hash.txt) streams"
