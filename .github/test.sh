@@ -4,6 +4,8 @@
 # and hash.txt: the SHA-256 of every sample's .pza, which must be the same
 # everywhere. (Adapted from POA's .github/test.sh; libpza comes later.)
 set -eu
+# the same order of files everywhere (the globs sort by the locale)
+LC_ALL=C; export LC_ALL
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 cd "$HERE"
 ./build.sh build/ci
