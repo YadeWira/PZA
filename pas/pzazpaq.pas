@@ -45,9 +45,29 @@ function ZpaqCompress(const hdr, data: TBytes): TBytes;
   maxOut. }
 function ZpaqDecompress(const blk: TBytes; maxOut: SizeInt): TBytes;
 
+const
+  ZLEVEL_FAST = 4;     { zpaq-std's -m4 }
+  ZLEVEL_STRONG = 5;   { zpaq-std's -m5 }
+
+{ The model PZA compresses data with at a level: zpaq-std's -m4 or -m5,
+  blocks of 16 MiB (data up to that) or 64 MiB, its text variant when the
+  data look like text (LooksLikeText). }
+function ZpaqModelHeader(level: Integer; const data: TBytes): TBytes;
+
+{ zpaq's test for text, on fragments of 64 KiB: letters, digits, '.' and
+  ',' followed by spaces in the order-1 predictions, no control bytes nor
+  invalid UTF-8 (zpaq 7.15's, its fragments content-defined; here fixed,
+  so that the choice is the same everywhere). Text when more than half of
+  the fragments are. }
+function LooksLikeText(const data: TBytes): Boolean;
+
+{ For the tests: a model's header by name (m4b4binary ... m5b6text) }
+function ZpaqConfigByName(const name: string): TBytes;
+
 implementation
 
 {$I pzazpaqtab.inc}
+{$I pzazpaqcfg.inc}
 
 const
   T_CONS = 1; T_CM = 2; T_ICM = 3; T_MATCH = 4; T_AVG = 5; T_MIX2 = 6; T_MIX = 7; T_ISSE = 8; T_SSE = 9;
@@ -569,6 +589,76 @@ begin
     hmap4 := ((hmap4 and $F) shl 5) or (y shl 4) or 1
   else
     hmap4 := (hmap4 and $1F0) or (((hmap4 and $F) * 2 + y) and $F);
+end;
+
+{ ---- the model's choice ---- }
+
+function LooksLikeText(const data: TBytes): Boolean;
+const FRAG = 64 * 1024;
+var o1: array[0..255] of Byte; start, e, i, frags, texts, t1: SizeInt; c1: Byte;
+begin
+  frags := 0; texts := 0; start := 0;
+  while start < Length(data) do begin
+    e := start + FRAG;
+    if e > Length(data) then e := Length(data);
+    FillChar(o1, SizeOf(o1), 0);
+    c1 := 0;
+    for i := start to e - 1 do begin
+      o1[c1] := data[i];
+      c1 := data[i];
+    end;
+    t1 := 0;
+    for i := 0 to 255 do begin
+      if (o1[i] = 32) and (Chr(i) in ['0'..'9', 'A'..'Z', 'a'..'z', '.', ',']) then Inc(t1);
+      if (o1[i] <> 0) and ((i < 9) or (i = 11) or (i = 12) or ((i >= 14) and (i <= 31)) or (i >= 240)) then Dec(t1);
+      if (i >= 192) and (i < 240) and (o1[i] <> 0) and ((o1[i] < 128) or (o1[i] >= 192)) then Dec(t1);
+    end;
+    Inc(frags);
+    if t1 >= 3 then Inc(texts);
+    start := e;
+  end;
+  Result := texts * 2 > frags;
+end;
+
+function CopyArr(const a: array of Byte): TBytes;
+begin
+  Result := nil;
+  SetLength(Result, Length(a));
+  Move(a[0], Result[0], Length(a));
+end;
+
+function ZpaqConfigByName(const name: string): TBytes;
+begin
+  case name of
+    'm4b4binary': Result := CopyArr(ZHDR_M4B4BINARY);
+    'm4b4text': Result := CopyArr(ZHDR_M4B4TEXT);
+    'm4b6binary': Result := CopyArr(ZHDR_M4B6BINARY);
+    'm4b6text': Result := CopyArr(ZHDR_M4B6TEXT);
+    'm5b4binary': Result := CopyArr(ZHDR_M5B4BINARY);
+    'm5b4text': Result := CopyArr(ZHDR_M5B4TEXT);
+    'm5b6binary': Result := CopyArr(ZHDR_M5B6BINARY);
+    'm5b6text': Result := CopyArr(ZHDR_M5B6TEXT);
+  else
+    Result := nil;
+  end;
+end;
+
+function ZpaqModelHeader(level: Integer; const data: TBytes): TBytes;
+var big, txt: Boolean;
+begin
+  big := Length(data) > 16 * 1024 * 1024;
+  txt := LooksLikeText(data);
+  if level = ZLEVEL_FAST then begin
+    if big then begin
+      if txt then Result := CopyArr(ZHDR_M4B6TEXT) else Result := CopyArr(ZHDR_M4B6BINARY);
+    end else
+      if txt then Result := CopyArr(ZHDR_M4B4TEXT) else Result := CopyArr(ZHDR_M4B4BINARY);
+  end else begin
+    if big then begin
+      if txt then Result := CopyArr(ZHDR_M5B6TEXT) else Result := CopyArr(ZHDR_M5B6BINARY);
+    end else
+      if txt then Result := CopyArr(ZHDR_M5B4TEXT) else Result := CopyArr(ZHDR_M5B4BINARY);
+  end;
 end;
 
 { ---- the block ---- }

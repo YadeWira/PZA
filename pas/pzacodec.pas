@@ -17,15 +17,18 @@
 
   The payload (codec version 1):
     byte     codec version (CODEC_VERSION)
-    byte     model of the data (MODEL_NONE: the data as it is)
+    byte     model of the data: MODEL_NONE, the data as they are;
+             MODEL_ZPAQ, one zpaq block of them (pzazpaq: libzpaq's
+             model, zpaq-std's -m4 or -m5)
     varint   number of segments
     per segment:
       byte   type: SEG_RAW, SEG_DEFLATE
       varint SEG_RAW: its length; SEG_DEFLATE: the length of the bytes it
              holds, the length of the stream (checked on rebuild), the
              length of its recipe, then the recipe
-    the raw segments' bytes, one after another
-    the deflate segments' bytes (what they inflate to), one after another
+    the data: the raw segments' bytes, one after another, then the
+    deflate segments' bytes (what they inflate to), one after another;
+    through the model
   Varints: 7 bits a byte, low first, at most 9 bytes (63 bits).
   The types 2 to 255 are reserved: a file inside a stream given to a
   sibling (a JPEG to PJA, a PNG to PPA), and other compressions. }
@@ -37,11 +40,12 @@ unit pzacodec;
 
 interface
 
-uses SysUtils, pzadefl;
+uses SysUtils, pzadefl, pzazpaq;
 
 const
   CODEC_VERSION = 1;
   MODEL_NONE = 0;
+  MODEL_ZPAQ = 1;
   SEG_RAW = 0;
   SEG_DEFLATE = 1;
   { the most bytes one stream may inflate to }
@@ -62,7 +66,8 @@ type
 
 { The payload for a file; False when no stream was found (the caller
   stores the file). }
-function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats): Boolean;
+function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
+  level: Integer = ZLEVEL_STRONG): Boolean;
 
 { The file a payload gives. cap: the most bytes it may give (the declared
   size). Raises ECodec on a damaged payload, one of a later PZA, or an
@@ -282,8 +287,9 @@ begin
   Inc(n, count);
 end;
 
-function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats): Boolean;
-var bd: TBuilder; o: TOut; i: SizeInt;
+function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
+  level: Integer): Boolean;
+var bd: TBuilder; o, dt: TOut; i: SizeInt; blk: TBytes;
 begin
   payload := nil;
   bd := Default(TBuilder);
@@ -301,7 +307,7 @@ begin
   if st.Streams = 0 then Exit(False);
   o := Default(TOut);
   o.Byte1(CODEC_VERSION);
-  o.Byte1(MODEL_NONE);
+  if level = 0 then o.Byte1(MODEL_NONE) else o.Byte1(MODEL_ZPAQ);
   o.VarInt(bd.n);
   for i := 0 to bd.n - 1 do
     with bd.segs[i] do begin
@@ -314,10 +320,17 @@ begin
         o.Bytes(recipe, 0, Length(recipe));
       end;
     end;
+  dt := Default(TOut);
   for i := 0 to bd.n - 1 do
-    if bd.segs[i].kind = SEG_RAW then o.Bytes(a, bd.segs[i].pos, bd.segs[i].len);
+    if bd.segs[i].kind = SEG_RAW then dt.Bytes(a, bd.segs[i].pos, bd.segs[i].len);
   for i := 0 to bd.n - 1 do
-    if bd.segs[i].kind = SEG_DEFLATE then o.Bytes(bd.segs[i].plain, 0, Length(bd.segs[i].plain));
+    if bd.segs[i].kind = SEG_DEFLATE then dt.Bytes(bd.segs[i].plain, 0, Length(bd.segs[i].plain));
+  SetLength(dt.b, dt.n);
+  if level = 0 then o.Bytes(dt.b, 0, dt.n)
+  else begin
+    blk := ZpaqCompress(ZpaqModelHeader(level, dt.b), dt.b);
+    o.Bytes(blk, 0, Length(blk));
+  end;
   SetLength(o.b, o.n);
   payload := o.b;
   Result := True;
@@ -366,16 +379,26 @@ begin
 end;
 
 function CodecDecode(const p: TBytes; cap: QWord): TBytes;
-var r: TIn; nseg, i, rawAt, plainAt, outN, total, rawTotal, plainTotal: SizeInt;
+var r: TIn; nseg, i, rawAt, plainAt, outN, total, rawTotal, plainTotal: SizeInt; model: Byte;
     kinds: array of Byte; lens, slen: array of SizeInt; recipes: array of TBytes;
-    v: QWord; defl: TPzaDefl; plain, stream: TBytes;
+    v: QWord; defl: TPzaDefl; plain, stream, d: TBytes;
+  { a length of the data: at most what the model can give (its own bound
+    is checked again by the decoder), and with MODEL_NONE what is left }
+  function DataLen(limit: QWord): SizeInt;
+  begin
+    v := r.VarInt;
+    if (model = MODEL_NONE) and (v > QWord(Length(p) - r.pos)) then Damaged('a length past the end');
+    if v > limit then Damaged('a length past the declared size');
+    Result := SizeInt(v);
+  end;
 begin
   Result := nil;
   r.b := p; r.pos := 0;
   v := r.Byte1;
   if v > CODEC_VERSION then raise ECodec.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
   if v <> CODEC_VERSION then Damaged('codec version');
-  if r.Byte1 <> MODEL_NONE then Damaged('unknown model');
+  model := r.Byte1;
+  if not (model in [MODEL_NONE, MODEL_ZPAQ]) then Damaged('unknown model');
   v := r.VarInt;
   { every segment takes at least a byte of the payload }
   if v > QWord(Length(p)) then Damaged('too many segments');
@@ -386,13 +409,12 @@ begin
     kinds[i] := r.Byte1;
     case kinds[i] of
       SEG_RAW: begin
-        lens[i] := r.Len;
+        lens[i] := DataLen(cap);
         Inc(rawTotal, lens[i]);
         slen[i] := lens[i];
       end;
       SEG_DEFLATE: begin
-        lens[i] := r.Len;
-        if lens[i] > MAX_PLAIN then Damaged('a stream too large');
+        lens[i] := DataLen(MAX_PLAIN);
         Inc(plainTotal, lens[i]);
         v := r.VarInt;
         if (v = 0) or (v > cap) then Damaged('a stream''s length');
@@ -407,22 +429,36 @@ begin
     end;
     if QWord(total) + QWord(slen[i]) > cap then Damaged('longer than its declared size');
     Inc(total, slen[i]);
-    if (rawTotal > Length(p)) or (plainTotal > Length(p)) then Damaged('a length past the end');
+    { deflate gives at most 1032 bytes a byte: the data are bounded by the
+      declared size }
+    if (model = MODEL_NONE) and ((rawTotal > Length(p)) or (plainTotal > Length(p))) then
+      Damaged('a length past the end');
+    if QWord(plainTotal) > 1033 * cap + 1024 then Damaged('more data than the streams can hold');
   end;
-  rawAt := r.pos;
+  if model = MODEL_NONE then begin
+    d := p;
+    rawAt := r.pos;
+  end else begin
+    try
+      d := ZpaqDecompress(Copy(p, r.pos, Length(p) - r.pos), rawTotal + plainTotal);
+    except
+      on e: EZpaq do Damaged(e.Message);
+    end;
+    rawAt := 0;
+  end;
   plainAt := rawAt + rawTotal;
-  if (plainAt > Length(p)) or (plainAt + plainTotal <> Length(p)) then Damaged('the data''s length');
+  if (plainAt > Length(d)) or (plainAt + plainTotal <> Length(d)) then Damaged('the data''s length');
   SetLength(Result, total);
   outN := 0;
   defl := TPzaDefl.Create(MAX_PLAIN);
   try
     for i := 0 to nseg - 1 do
       if kinds[i] = SEG_RAW then begin
-        if lens[i] > 0 then Move(p[rawAt], Result[outN], lens[i]);
+        if lens[i] > 0 then Move(d[rawAt], Result[outN], lens[i]);
         Inc(rawAt, lens[i]);
         Inc(outN, lens[i]);
       end else begin
-        plain := Copy(p, plainAt, lens[i]);
+        plain := Copy(d, plainAt, lens[i]);
         Inc(plainAt, lens[i]);
         if not defl.Rebuild(plain, recipes[i], stream) then Damaged('a recipe that does not rebuild');
         if Length(stream) <> slen[i] then Damaged('a stream rebuilt to another length');

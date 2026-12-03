@@ -13,6 +13,8 @@ OUT=$HERE/build/ci
 T=$OUT/tests
 "$T/test_blake3" pas/tests/kat.txt | tail -1
 "$T/test_format" | tail -1
+# the model against libzpaq: each block the same bytes as libzpaq's
+"$T/test_zpaq" golden tests/zpaq/golden.txt tests/samples
 PZA=$OUT/pza pas/tests/cli.sh | tail -1
 "$OUT/pza" selftest | tail -1
 # the round trip of every sample, and the .pza of each, hashed

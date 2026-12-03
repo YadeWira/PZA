@@ -13,7 +13,8 @@
 
   Flag 0: the payload is pzacodec's (a file's segments: its deflate
   streams as the bytes they hold and their recipes, the rest as it is).
-  A file with no stream PZA takes is stored. }
+  A file with no stream PZA takes, or whose coded payload would not be
+  smaller, is stored. }
 unit pzaformat;
 
 {$I pza.inc}
@@ -85,7 +86,8 @@ var h: THash16; i: Integer; payload: TBytes; coded: Boolean;
 begin
   st := Default(TPdaStats);
   h := Blake3_128(a);
-  coded := CodecEncode(a, payload, st.codec);
+  { coded only when smaller than the file: else it goes as it is }
+  coded := CodecEncode(a, payload, st.codec) and (Length(payload) < Length(a));
   st.Streams := st.codec.Streams;
   if not coded then begin
     payload := a;
