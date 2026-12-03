@@ -1,0 +1,437 @@
+{ A file -> its segments and the coded payload, and back.
+
+  A file is cut into segments, in order: bytes kept as they are (a gzip
+  header and trailer, a zip's local headers, data descriptors and central
+  directory, anything not understood), and deflate streams, each kept as
+  the bytes it holds and the recipe that writes it again bit for bit
+  (pzadefl, over PPA's engine). The containers are only read to find where
+  streams start: a candidate becomes a stream only when its recipe gives it
+  back exactly, so a container read wrong costs ratio, never bytes.
+
+  Found today:
+    - gzip: every member, one after another (RFC 1952: FEXTRA, FNAME,
+      FCOMMENT, FHCRC);
+    - zip: the local headers from the start of the file, entries of method
+      8 (deflate), with or without a data descriptor, zip64 sizes;
+    - a zlib stream at the start of the file (a bare .zlib, a git object).
+
+  The payload (codec version 1):
+    byte     codec version (CODEC_VERSION)
+    byte     model of the data (MODEL_NONE: the data as it is)
+    varint   number of segments
+    per segment:
+      byte   type: SEG_RAW, SEG_DEFLATE
+      varint SEG_RAW: its length; SEG_DEFLATE: the length of the bytes it
+             holds, the length of the stream (checked on rebuild), the
+             length of its recipe, then the recipe
+    the raw segments' bytes, one after another
+    the deflate segments' bytes (what they inflate to), one after another
+  Varints: 7 bits a byte, low first, at most 9 bytes (63 bits).
+  The types 2 to 255 are reserved: a file inside a stream given to a
+  sibling (a JPEG to PJA, a PNG to PPA), and other compressions. }
+unit pzacodec;
+
+{$I pza.inc}
+{$ifopt R-}{$fatal pzacodec: range checks ($R+) are mandatory}{$endif}
+{$ifopt Q-}{$fatal pzacodec: overflow checks ($Q+) are mandatory}{$endif}
+
+interface
+
+uses SysUtils, pzadefl;
+
+const
+  CODEC_VERSION = 1;
+  MODEL_NONE = 0;
+  SEG_RAW = 0;
+  SEG_DEFLATE = 1;
+  { the most bytes one stream may inflate to }
+  MAX_PLAIN = SizeInt(1) shl 30;
+
+type
+  { what the coder saw }
+  TCodecStats = record
+    Streams: SizeInt;            { deflate streams taken }
+    Refused: SizeInt;            { candidates that were not taken }
+    StreamBytes: QWord;          { their compressed size }
+    PlainBytes: QWord;           { what they inflate to }
+    RecipeBytes: QWord;
+    RawBytes: QWord;             { kept as they are }
+  end;
+
+  ECodec = class(Exception);
+
+{ The payload for a file; False when no stream was found (the caller
+  stores the file). }
+function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats): Boolean;
+
+{ The file a payload gives. cap: the most bytes it may give (the declared
+  size). Raises ECodec on a damaged payload, one of a later PZA, or an
+  output that would pass cap. }
+function CodecDecode(const p: TBytes; cap: QWord): TBytes;
+
+implementation
+
+type
+  TSeg = record
+    kind: Byte;
+    pos, len: SizeInt;           { in the file: where, and how many bytes }
+    plain, recipe: TBytes;       { SEG_DEFLATE }
+  end;
+
+  TBuilder = record
+    a: TBytes;
+    segs: array of TSeg;
+    n: SizeInt;
+    rawStart: SizeInt;           { the first byte not in a segment yet }
+    defl: TPzaDefl;
+    st: TCodecStats;
+    procedure Add(const s: TSeg);
+    { a[start..start+maxLen) may hold a stream at its start: when taken,
+      the bytes before it become a raw segment; the stream's length, or 0 }
+    function TryAt(start, maxLen: SizeInt; framing: TStreamFraming): SizeInt;
+    procedure Finish;
+  end;
+
+procedure TBuilder.Add(const s: TSeg);
+begin
+  if n = Length(segs) then SetLength(segs, 2 * n + 16);
+  segs[n] := s;
+  Inc(n);
+end;
+
+function TBuilder.TryAt(start, maxLen: SizeInt; framing: TStreamFraming): SizeInt;
+var s: TSeg; plain, recipe: TBytes; used: SizeInt;
+begin
+  Result := 0;
+  if (start < rawStart) or (maxLen <= 0) or (start > Length(a) - maxLen) then Exit;
+  if not defl.Analyze(a, start, maxLen, framing, plain, recipe, used) then begin
+    Inc(st.Refused);
+    Exit;
+  end;
+  if start > rawStart then begin
+    s := Default(TSeg);
+    s.kind := SEG_RAW; s.pos := rawStart; s.len := start - rawStart;
+    Add(s);
+    Inc(st.RawBytes, s.len);
+  end;
+  s := Default(TSeg);
+  s.kind := SEG_DEFLATE; s.pos := start; s.len := used;
+  s.plain := plain; s.recipe := recipe;
+  Add(s);
+  Inc(st.Streams);
+  Inc(st.StreamBytes, used);
+  Inc(st.PlainBytes, Length(plain));
+  Inc(st.RecipeBytes, Length(recipe));
+  rawStart := start + used;
+  Result := used;
+end;
+
+procedure TBuilder.Finish;
+var s: TSeg;
+begin
+  if rawStart < Length(a) then begin
+    s := Default(TSeg);
+    s.kind := SEG_RAW; s.pos := rawStart; s.len := Length(a) - rawStart;
+    Add(s);
+    Inc(st.RawBytes, s.len);
+    rawStart := Length(a);
+  end;
+end;
+
+function U16(const a: TBytes; p: SizeInt): LongWord; inline;
+begin
+  Result := a[p] or (LongWord(a[p + 1]) shl 8);
+end;
+
+function U32(const a: TBytes; p: SizeInt): LongWord; inline;
+begin
+  Result := U16(a, p) or (U16(a, p + 2) shl 16);
+end;
+
+function U64(const a: TBytes; p: SizeInt): QWord; inline;
+begin
+  Result := U32(a, p) or (QWord(U32(a, p + 4)) shl 32);
+end;
+
+function Sig(const a: TBytes; p: SizeInt; b2, b3: Byte): Boolean; inline;
+begin
+  Result := (p >= 0) and (p + 4 <= Length(a)) and (a[p] = $50) and (a[p + 1] = $4B) and
+            (a[p + 2] = b2) and (a[p + 3] = b3);
+end;
+
+{ gzip members from p on: each member's deflate stream }
+procedure ScanGzip(var b: TBuilder; p: SizeInt);
+var flg: Byte; j, used: SizeInt; len: SizeInt;
+begin
+  len := Length(b.a);
+  while (p + 18 <= len) and (b.a[p] = $1F) and (b.a[p + 1] = $8B) and (b.a[p + 2] = 8) do begin
+    flg := b.a[p + 3];
+    if (flg and $E0) <> 0 then Exit;
+    j := p + 10;
+    if (flg and 4) <> 0 then begin
+      if j + 2 > len then Exit;
+      j := j + 2 + SizeInt(U16(b.a, j));
+    end;
+    if (flg and 8) <> 0 then begin
+      while (j < len) and (b.a[j] <> 0) do Inc(j);
+      Inc(j);
+    end;
+    if (flg and 16) <> 0 then begin
+      while (j < len) and (b.a[j] <> 0) do Inc(j);
+      Inc(j);
+    end;
+    if (flg and 2) <> 0 then Inc(j, 2);
+    if j >= len then Exit;
+    used := b.TryAt(j, len - j, sfRaw);
+    if used = 0 then Exit;
+    { the trailer (CRC-32, ISIZE) stays raw; the next member after it }
+    p := j + used + 8;
+  end;
+end;
+
+{ zip's local headers from p on }
+procedure ScanZip(var b: TBuilder; p: SizeInt);
+var flags, method, nl, el, id, sz: LongWord; csize, usize: QWord; d, q, e, used, len, maxLen: SizeInt;
+    z64, known: Boolean;
+begin
+  len := Length(b.a);
+  while Sig(b.a, p, 3, 4) and (p + 30 <= len) do begin
+    flags := U16(b.a, p + 6);
+    method := U16(b.a, p + 8);
+    csize := U32(b.a, p + 18);
+    usize := U32(b.a, p + 22);
+    nl := U16(b.a, p + 26);
+    el := U16(b.a, p + 28);
+    d := p + 30 + SizeInt(nl) + SizeInt(el);
+    if d > len then Exit;
+    { zip64: the sizes in the extra field 1, those the header gives as FFFFFFFF }
+    z64 := False;
+    q := p + 30 + SizeInt(nl); e := d;
+    while q + 4 <= e do begin
+      id := U16(b.a, q); sz := U16(b.a, q + 2);
+      if q + 4 + SizeInt(sz) > e then Break;
+      if id = 1 then begin
+        z64 := True;
+        q := q + 4;
+        if (usize = $FFFFFFFF) and (sz >= 8) then begin usize := U64(b.a, q); q := q + 8; sz := sz - 8; end;
+        if (csize = $FFFFFFFF) and (sz >= 8) then csize := U64(b.a, q);
+        Break;
+      end;
+      q := q + 4 + SizeInt(sz);
+    end;
+    { the size is known unless a data descriptor gives it after the data }
+    known := ((flags and 8) = 0) or (csize <> 0);
+    if known and (csize > QWord(len - d)) then Exit;
+    used := 0;
+    if (method = 8) and ((flags and 1) = 0) then begin
+      if known then maxLen := SizeInt(csize) else maxLen := len - d;
+      used := b.TryAt(d, maxLen, sfRaw);
+    end;
+    if known then e := d + SizeInt(csize)
+    else if used > 0 then e := d + used
+    else Exit;
+    if (flags and 8) <> 0 then begin
+      if Sig(b.a, e, 7, 8) then Inc(e, 4);
+      if z64 then Inc(e, 20) else Inc(e, 12);
+    end;
+    p := e;
+  end;
+end;
+
+function IsZlibHeader(const a: TBytes; p: SizeInt): Boolean;
+begin
+  Result := (p + 2 <= Length(a)) and ((a[p] and $0F) = 8) and ((a[p] shr 4) <= 7) and
+            ((((LongWord(a[p]) shl 8) or a[p + 1]) mod 31) = 0);
+end;
+
+{ ---- varints and the payload ---- }
+
+type
+  TOut = record
+    b: TBytes;
+    n: SizeInt;
+    procedure Need(k: SizeInt);
+    procedure Byte1(v: Byte);
+    procedure VarInt(v: QWord);
+    procedure Bytes(const s: TBytes; from, count: SizeInt);
+  end;
+
+procedure TOut.Need(k: SizeInt);
+begin
+  if n + k > Length(b) then SetLength(b, 2 * (n + k) + 64);
+end;
+
+procedure TOut.Byte1(v: Byte);
+begin
+  Need(1); b[n] := v; Inc(n);
+end;
+
+procedure TOut.VarInt(v: QWord);
+begin
+  repeat
+    if v >= $80 then Byte1(Byte(v and $7F) or $80) else Byte1(Byte(v));
+    v := v shr 7;
+  until v = 0;
+end;
+
+procedure TOut.Bytes(const s: TBytes; from, count: SizeInt);
+begin
+  if count <= 0 then Exit;
+  Need(count);
+  Move(s[from], b[n], count);
+  Inc(n, count);
+end;
+
+function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats): Boolean;
+var bd: TBuilder; o: TOut; i: SizeInt;
+begin
+  payload := nil;
+  bd := Default(TBuilder);
+  bd.a := a;
+  bd.defl := TPzaDefl.Create(MAX_PLAIN);
+  try
+    if (Length(a) >= 18) and (a[0] = $1F) and (a[1] = $8B) then ScanGzip(bd, 0)
+    else if Sig(a, 0, 3, 4) then ScanZip(bd, 0)
+    else if IsZlibHeader(a, 0) then bd.TryAt(0, Length(a), sfZlib);
+    bd.Finish;
+  finally
+    bd.defl.Free;
+  end;
+  st := bd.st;
+  if st.Streams = 0 then Exit(False);
+  o := Default(TOut);
+  o.Byte1(CODEC_VERSION);
+  o.Byte1(MODEL_NONE);
+  o.VarInt(bd.n);
+  for i := 0 to bd.n - 1 do
+    with bd.segs[i] do begin
+      o.Byte1(kind);
+      if kind = SEG_RAW then o.VarInt(len)
+      else begin
+        o.VarInt(Length(plain));
+        o.VarInt(len);
+        o.VarInt(Length(recipe));
+        o.Bytes(recipe, 0, Length(recipe));
+      end;
+    end;
+  for i := 0 to bd.n - 1 do
+    if bd.segs[i].kind = SEG_RAW then o.Bytes(a, bd.segs[i].pos, bd.segs[i].len);
+  for i := 0 to bd.n - 1 do
+    if bd.segs[i].kind = SEG_DEFLATE then o.Bytes(bd.segs[i].plain, 0, Length(bd.segs[i].plain));
+  SetLength(o.b, o.n);
+  payload := o.b;
+  Result := True;
+end;
+
+type
+  TIn = record
+    b: TBytes;
+    pos: SizeInt;
+    function Byte1: Byte;
+    function VarInt: QWord;
+    { a length that must fit in what is left }
+    function Len: SizeInt;
+  end;
+
+procedure Damaged(const why: string);
+begin
+  raise ECodec.Create('damaged: ' + why);
+end;
+
+function TIn.Byte1: Byte;
+begin
+  if pos >= Length(b) then Damaged('cut short');
+  Result := b[pos];
+  Inc(pos);
+end;
+
+function TIn.VarInt: QWord;
+var sh: Integer; c: Byte;
+begin
+  Result := 0; sh := 0;
+  repeat
+    if sh > 56 then Damaged('a number too long');
+    c := Byte1;
+    Result := Result or (QWord(c and $7F) shl sh);
+    Inc(sh, 7);
+  until c < $80;
+end;
+
+function TIn.Len: SizeInt;
+var v: QWord;
+begin
+  v := VarInt;
+  if v > QWord(Length(b) - pos) then Damaged('a length past the end');
+  Result := SizeInt(v);
+end;
+
+function CodecDecode(const p: TBytes; cap: QWord): TBytes;
+var r: TIn; nseg, i, rawAt, plainAt, outN, total, rawTotal, plainTotal: SizeInt;
+    kinds: array of Byte; lens, slen: array of SizeInt; recipes: array of TBytes;
+    v: QWord; defl: TPzaDefl; plain, stream: TBytes;
+begin
+  Result := nil;
+  r.b := p; r.pos := 0;
+  v := r.Byte1;
+  if v > CODEC_VERSION then raise ECodec.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
+  if v <> CODEC_VERSION then Damaged('codec version');
+  if r.Byte1 <> MODEL_NONE then Damaged('unknown model');
+  v := r.VarInt;
+  { every segment takes at least a byte of the payload }
+  if v > QWord(Length(p)) then Damaged('too many segments');
+  nseg := SizeInt(v);
+  SetLength(kinds, nseg); SetLength(lens, nseg); SetLength(slen, nseg); SetLength(recipes, nseg);
+  total := 0; rawTotal := 0; plainTotal := 0;
+  for i := 0 to nseg - 1 do begin
+    kinds[i] := r.Byte1;
+    case kinds[i] of
+      SEG_RAW: begin
+        lens[i] := r.Len;
+        Inc(rawTotal, lens[i]);
+        slen[i] := lens[i];
+      end;
+      SEG_DEFLATE: begin
+        lens[i] := r.Len;
+        if lens[i] > MAX_PLAIN then Damaged('a stream too large');
+        Inc(plainTotal, lens[i]);
+        v := r.VarInt;
+        if (v = 0) or (v > cap) then Damaged('a stream''s length');
+        slen[i] := SizeInt(v);
+        recipes[i] := Copy(p, r.pos, r.Len);
+        Inc(r.pos, Length(recipes[i]));
+        if TPzaDefl.TooNew(recipes[i]) then
+          raise ECodec.Create('a recipe of a later PZA (version ' + IntToStr(recipes[i][0]) + ')');
+      end;
+    else
+      Damaged('segment type ' + IntToStr(kinds[i]));
+    end;
+    if QWord(total) + QWord(slen[i]) > cap then Damaged('longer than its declared size');
+    Inc(total, slen[i]);
+    if (rawTotal > Length(p)) or (plainTotal > Length(p)) then Damaged('a length past the end');
+  end;
+  rawAt := r.pos;
+  plainAt := rawAt + rawTotal;
+  if (plainAt > Length(p)) or (plainAt + plainTotal <> Length(p)) then Damaged('the data''s length');
+  SetLength(Result, total);
+  outN := 0;
+  defl := TPzaDefl.Create(MAX_PLAIN);
+  try
+    for i := 0 to nseg - 1 do
+      if kinds[i] = SEG_RAW then begin
+        if lens[i] > 0 then Move(p[rawAt], Result[outN], lens[i]);
+        Inc(rawAt, lens[i]);
+        Inc(outN, lens[i]);
+      end else begin
+        plain := Copy(p, plainAt, lens[i]);
+        Inc(plainAt, lens[i]);
+        if not defl.Rebuild(plain, recipes[i], stream) then Damaged('a recipe that does not rebuild');
+        if Length(stream) <> slen[i] then Damaged('a stream rebuilt to another length');
+        Move(stream[0], Result[outN], slen[i]);
+        Inc(outN, slen[i]);
+      end;
+  finally
+    defl.Free;
+  end;
+end;
+
+end.

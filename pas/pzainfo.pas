@@ -374,11 +374,17 @@ begin
   if Length(d) > 0 then n.Fixed('ratio_percent', 100 * Length(pza) / Length(d));
   n.Num('streams', r.stats.Streams);
   n.Num('stored_bytes', r.stats.StoredBytes);
-  if r.stored then line := 'takes it: stored as is (this version stores every file), '
+  n.Num('streams_refused', r.stats.codec.Refused);
+  n.Num('stream_bytes', r.stats.codec.StreamBytes);
+  n.Num('plain_bytes', r.stats.codec.PlainBytes);
+  n.Num('recipe_bytes', r.stats.codec.RecipeBytes);
+  n.Num('raw_bytes', r.stats.codec.RawBytes);
+  if r.stored then line := 'takes it: stored as is (no deflate stream it rebuilds), '
   else line := 'takes it: ';
   line := line + IntToStr(Length(d)) + ' B -> ' + IntToStr(Length(pza)) + ' B';
   if Length(d) > 0 then line := line + ' (' + DotNumber(100 * Length(pza) / Length(d), 2) + '%)';
   line := line + ', ' + IntToStr(r.stats.Streams) + ' streams';
+  if r.stats.codec.Refused > 0 then line := line + ' (' + IntToStr(r.stats.codec.Refused) + ' not rebuilt)';
 end;
 
 function DescribeFile(const name: string; const d: TBytes; verify: Boolean; maxOutput: QWord;

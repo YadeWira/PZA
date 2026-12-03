@@ -999,11 +999,11 @@ const
   SELFTEST_COUNT = 3;
   SELFTEST_NAMES: array[0..SELFTEST_COUNT - 1] of string = ('text6.gz', 'mixed.zip', 'text.zlib');
   { the .pza of each: its size and BLAKE3-128 }
-  SELFTEST_PZA_SIZE: array[0..SELFTEST_COUNT - 1] of SizeInt = (2934, 13971, 2922);
+  SELFTEST_PZA_SIZE: array[0..SELFTEST_COUNT - 1] of SizeInt = (20074, 87632, 20052);
   SELFTEST_PZA_HASH: array[0..SELFTEST_COUNT - 1, 0..15] of Byte = (
-    ($55, $26, $2D, $E6, $93, $23, $95, $FD, $C3, $5B, $E2, $15, $A6, $CA, $0D, $87),
-    ($7B, $CA, $8B, $4B, $54, $F1, $C9, $D3, $C8, $57, $9E, $60, $B7, $8A, $55, $CE),
-    ($71, $4C, $93, $44, $1F, $19, $54, $AA, $C2, $8B, $0C, $60, $D8, $D6, $97, $24)
+    ($B0, $FF, $99, $42, $FB, $5D, $A2, $C9, $36, $75, $F1, $E5, $D8, $E6, $3A, $B5),
+    ($16, $28, $CC, $31, $A4, $8F, $06, $B2, $EF, $B3, $57, $ED, $75, $DC, $2B, $7A),
+    ($7B, $C9, $AF, $56, $8F, $80, $CD, $53, $6A, $F0, $9D, $BD, $F7, $9B, $B5, $7F)
   );
 
 { sample k, and the BLAKE3-128 its .pza has to have }

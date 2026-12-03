@@ -1,0 +1,169 @@
+{ One deflate stream at a time, over PPA's engine (vendor/ppa: ppapreflate,
+  doc/PREFLATE.md there): a stream -> the bytes it holds and a recipe, and
+  back to the same bits. What libppa's ppa_deflate_* do (PPA's ppadeflctx),
+  without PPA's PNG codec behind it.
+
+  A recipe's bytes: the codec stream version of PPA that holds its encoder
+  (ppapreflate.RecipeVersion, kind 0's taken as 3), then RecipeBytes with
+  no tail: what follows the stream is the caller's (consumed).
+
+  A context is one thread's. It keeps the last stream's recipe and tries it
+  first on the next one: an archive's streams are mostly made by one
+  encoder with one setting. The hint changes how long the search takes,
+  never what a recipe gives back. }
+unit pzadefl;
+
+{$I pza.inc}
+{$ifopt R-}{$fatal pzadefl: range checks ($R+) are mandatory}{$endif}
+{$ifopt Q-}{$fatal pzadefl: overflow checks ($Q+) are mandatory}{$endif}
+
+interface
+
+uses SysUtils, ppadeflate, ppazlib, ppapreflate;
+
+const
+  { the highest recipe version this PZA reads: PPA's codec stream version
+    6 is the last that adds a deflate encoder (zopfli's Rust port); PPA's 7
+    is its Adam7 model, nothing of deflate }
+  PZA_RECIPE_VERSION_MAX = 6;
+  { zopfli is tried on streams of at most this many bytes (its search and
+    its rebuild run zopfli: about 0.2 MB/s), PPA's default level }
+  ZOPFLI_MAX = 64 * 1024;
+
+type
+  TStreamFraming = (sfRaw, sfZlib);
+
+  TPzaDefl = class
+    maxPlain: SizeInt;
+    havePrev: Boolean;
+    prev: TDeflRecipe;
+    { streams the hint gave (the tests') }
+    hits: SizeInt;
+    scratch: TZlibScratch;
+    constructor Create(aMaxPlain: SizeInt);
+    { a[start .. start+n) holds a stream at its start, maybe followed by
+      other bytes. True when it is a deflate stream a recipe gives back bit
+      for bit: plain, the recipe's bytes, and consumed, the stream's length
+      (with its Adler-32 when zlib-framed and it is the right one). }
+    function Analyze(const a: TBytes; start, n: SizeInt; framing: TStreamFraming;
+      out plain, recipe: TBytes; out consumed: SizeInt): Boolean;
+    { plain and a recipe of Analyze's -> the stream. False on a recipe this
+      version does not read or that does not fit plain. }
+    function Rebuild(const plain, recipe: TBytes; out stream: TBytes): Boolean;
+    { whether a recipe is of a later PZA (a version above
+      PZA_RECIPE_VERSION_MAX) }
+    class function TooNew(const recipe: TBytes): Boolean;
+  private
+    procedure TrimScratch;
+  end;
+
+implementation
+
+const
+  { the most tokens kept in the scratch between streams (4 bytes each) }
+  SCRATCH_TOKENS_KEPT = 1 shl 20;
+
+function RecipeVer(const r: TDeflRecipe): Integer;
+begin
+  Result := RecipeVersion(r);
+  if Result < 3 then Result := 3;
+end;
+
+function Same(const a, b: TBytes): Boolean;
+begin
+  Result := (Length(a) = Length(b)) and ((Length(a) = 0) or CompareMem(@a[0], @b[0], Length(a)));
+end;
+
+constructor TPzaDefl.Create(aMaxPlain: SizeInt);
+begin
+  inherited Create;
+  maxPlain := aMaxPlain;
+end;
+
+procedure TPzaDefl.TrimScratch;
+begin
+  if Length(scratch.tokLen) > SCRATCH_TOKENS_KEPT then begin
+    scratch.tokLen := nil;
+    scratch.tokVal := nil;
+  end;
+end;
+
+{ a zlib header with FDICT: the stream needs a dictionary it does not hold }
+function IsFdict(const a: TBytes; p: SizeInt): Boolean;
+var b0, b1: Byte;
+begin
+  if p + 2 > Length(a) then Exit(False);
+  b0 := a[p]; b1 := a[p + 1];
+  Result := ((b0 and $0F) = 8) and ((b0 shr 4) <= 7) and ((b1 and $20) <> 0) and
+            (((LongWord(b0) shl 8) or b1) mod 31 = 0);
+end;
+
+function TPzaDefl.Analyze(const a: TBytes; start, n: SizeInt; framing: TStreamFraming;
+  out plain, recipe: TBytes; out consumed: SizeInt): Boolean;
+var s, back, rb: TBytes; z: TZStream; res: TZResult; r: TDeflRecipe; df: TDeflFraming; found: Boolean;
+begin
+  plain := nil; recipe := nil; consumed := 0;
+  Result := False;
+  if (start < 0) or (n <= 0) or (start > Length(a) - n) then Exit;
+  if framing = sfZlib then begin
+    if IsFdict(a, start) then Exit;
+    df := dfZlib;
+  end else df := dfRaw;
+  s := Copy(a, start, n);
+  res := Parse(s, df, maxPlain, z);
+  if not res.Ok then Exit;
+  consumed := n - Length(z.tail);
+  if Length(z.tail) > 0 then begin
+    SetLength(s, consumed);
+    z.tail := nil;
+  end;
+  r := Default(TDeflRecipe);
+  back := nil;
+  found := False;
+  if havePrev then begin
+    r := prev;
+    r.raw := z.raw; r.adlerOk := z.adlerOk; r.header := z.header;
+    r.endPad := z.endPad; r.tail := nil;
+    found := ppapreflate.Rebuild(z.plain, r, back, 1, @scratch) and Same(back, s);
+    TrimScratch;
+    if found then Inc(hits);
+  end;
+  if not found then begin
+    if FindRecipe(s, z, r, RECIPE_KIND_LAST, 1, ENC_LAST, ZOPFLI_MAX) <> dsOk then begin
+      consumed := 0;
+      Exit;
+    end;
+    { worth trying again: what costs one encode (zlib's parameters, miniz,
+      libdeflate) }
+    havePrev := (r.kind = RECIPE_ZLIB) or
+      ((r.kind = RECIPE_ENCODER) and (r.encoder in [ENC_MINIZ, ENC_LIBDEFLATE]));
+    if havePrev then prev := r;
+  end;
+  rb := RecipeBytes(r);
+  SetLength(recipe, Length(rb) + 1);
+  recipe[0] := RecipeVer(r);
+  Move(rb[0], recipe[1], Length(rb));
+  plain := z.plain;
+  Result := True;
+end;
+
+class function TPzaDefl.TooNew(const recipe: TBytes): Boolean;
+begin
+  Result := (Length(recipe) > 0) and (recipe[0] > PZA_RECIPE_VERSION_MAX);
+end;
+
+function TPzaDefl.Rebuild(const plain, recipe: TBytes; out stream: TBytes): Boolean;
+var pos: SizeInt; r: TDeflRecipe;
+begin
+  stream := nil;
+  Result := False;
+  if (Length(recipe) < 2) or (recipe[0] < 3) or (recipe[0] > PZA_RECIPE_VERSION_MAX) then Exit;
+  pos := 1;
+  if ReadRecipe(recipe, pos, Length(plain), 0, r) <> rrOk then Exit;
+  if (pos <> Length(recipe)) or (RecipeVer(r) <> recipe[0]) then Exit;
+  Result := ppapreflate.Rebuild(plain, r, stream, 1, @scratch);
+  TrimScratch;
+  if not Result then stream := nil;
+end;
+
+end.

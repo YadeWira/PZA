@@ -4,17 +4,16 @@
   family's doc/STABILITY.md model in PJA):
 
     offset  size  field
-         0     4  magic 'P' 'D' 'A' $1A
+         0     4  magic 'P' 'Z' 'A' $1A
          4     1  format (PZA_FORMAT)
          5     1  flags: bit 0 = stored (the payload is the original as it is)
          6     8  original size, little endian
         14    16  BLAKE3-128 of the original
         30     -  payload
 
-  Today every file is stored: this is the base layer (stage 1 of the plan),
-  the container, the command and the checks around them, before any
-  container parser or codec. A coded payload (flag 0) is reserved for the
-  stream tree that comes next and is refused by this version. }
+  Flag 0: the payload is pzacodec's (a file's segments: its deflate
+  streams as the bytes they hold and their recipes, the rest as it is).
+  A file with no stream PZA takes is stored. }
 unit pzaformat;
 
 {$I pza.inc}
@@ -23,12 +22,12 @@ unit pzaformat;
 
 interface
 
-uses SysUtils, pzablake3;
+uses SysUtils, pzablake3, pzacodec;
 
 const
   PZA_FORMAT = 1;
   PZA_HEADER = 4 + 1 + 1 + 8 + 16;
-  PZA_MAGIC: array[0..3] of Byte = (Ord('P'), Ord('D'), Ord('A'), $1A);
+  PZA_MAGIC: array[0..3] of Byte = (Ord('P'), Ord('Z'), Ord('A'), $1A);
   { header flags: bit 0, the original stored as it is }
   PZA_FLAG_STORED = 1;
 
@@ -36,11 +35,11 @@ type
   { a damaged or foreign .pza }
   EPdaFormat = class(Exception);
 
-  { What the coder saw. Streams: the streams the file was split into
-    (0 while every file is stored whole). }
+  { What the coder saw: pzacodec's, and the bytes of a file stored whole }
   TPdaStats = record
     Streams: SizeInt;
     StoredBytes: QWord;
+    codec: TCodecStats;
   end;
 
 { The .pza bytes for a file. Does not verify: the caller decodes and
@@ -82,19 +81,24 @@ begin
 end;
 
 function PdaEncode(const a: TBytes; out st: TPdaStats): TBytes;
-var h: THash16; i: Integer;
+var h: THash16; i: Integer; payload: TBytes; coded: Boolean;
 begin
   st := Default(TPdaStats);
   h := Blake3_128(a);
-  SetLength(Result, PZA_HEADER + Length(a));
+  coded := CodecEncode(a, payload, st.codec);
+  st.Streams := st.codec.Streams;
+  if not coded then begin
+    payload := a;
+    st.StoredBytes := QWord(Length(a));
+  end;
+  SetLength(Result, PZA_HEADER + Length(payload));
   FillChar(Result[0], PZA_HEADER, 0);
   for i := 0 to 3 do Result[i] := PZA_MAGIC[i];
   Result[4] := PZA_FORMAT;
-  Result[5] := PZA_FLAG_STORED;
+  if not coded then Result[5] := PZA_FLAG_STORED;
   Wr64(Result, 6, QWord(Length(a)));
   for i := 0 to 15 do Result[14 + i] := h[i];
-  if Length(a) > 0 then Move(a[0], Result[PZA_HEADER], Length(a));
-  st.StoredBytes := QWord(Length(a));
+  if Length(payload) > 0 then Move(payload[0], Result[PZA_HEADER], Length(payload));
 end;
 
 function PdaDecodeData(const c: TBytes; cap: QWord): TBytes;
@@ -103,9 +107,15 @@ begin
   if c[4] <> PZA_FORMAT then
     raise EPdaFormat.Create('a .pza of format ' + IntToStr(c[4]) + ', which this version does not read (it reads ' +
                             IntToStr(PZA_FORMAT) + ')');
-  if (c[5] and PZA_FLAG_STORED) = 0 then
-    raise EPdaFormat.Create('a coded .pza, which this version does not read (it only stores)');
   if (c[5] and not PZA_FLAG_STORED) <> 0 then raise EPdaFormat.Create('damaged header (flags)');
+  if (c[5] and PZA_FLAG_STORED) = 0 then begin
+    try
+      Result := CodecDecode(Copy(c, PZA_HEADER, Length(c) - PZA_HEADER), cap);
+    except
+      on e: ECodec do raise EPdaFormat.Create(e.Message);
+    end;
+    Exit;
+  end;
   if QWord(Length(c) - PZA_HEADER) > cap then raise EPdaFormat.Create('damaged: longer than its declared size');
   Result := Copy(c, PZA_HEADER, Length(c) - PZA_HEADER);
 end;
