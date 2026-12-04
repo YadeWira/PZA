@@ -67,6 +67,11 @@ function ZpaqConfigByName(const name: string): TBytes;
 implementation
 
 {$I pzazpaqtab.inc}
+
+{ pzazpaqc.c: the MIX's loops, vectorized by the C compiler }
+{$L pzazpaqc.o}
+function pza_mix_dot(w, p: PLongInt; n: LongInt): LongInt; cdecl; external name 'pza_mix_dot';
+procedure pza_mix_train(w, p: PLongInt; n, err: LongInt); cdecl; external name 'pza_mix_train';
 {$I pzazpaqcfg.inc}
 
 const
@@ -75,6 +80,12 @@ const
 
 type
   TComponent = record
+    { the component's type and arguments, from COMP (read once): src1 and
+      src2 its inputs, nin a MIX's count of them, rate its learning rate
+      (AVG: the weight), sel the bits of c8 in its context, bits a table's
+      size }
+    typ: Byte;
+    src1, src2, nin, rate, sel, bits: LongInt;
     limit, cxt, a, b, c: LongWord;
     cm: array of LongWord; cmMask: LongWord;
     ht: array of Byte; htMask: LongWord;
@@ -233,13 +244,23 @@ begin
 end;
 
 procedure TModel.InitComponents;
-var i, cp, m: Integer; j: SizeInt;
+var i, cp, m: Integer; j, q: SizeInt; sse32: array[0..31] of LongWord;
 begin
   FillChar(p, SizeOf(p), 0);
   FillChar(h, SizeOf(h), 0);
   cp := 7;
   for i := 0 to n - 1 do begin
     cmp[i] := Default(TComponent);
+    with cmp[i] do begin
+      typ := comp[cp];
+      if COMPSIZE[typ] > 1 then bits := comp[cp + 1];
+      case typ of
+        T_AVG: begin src1 := comp[cp + 1]; src2 := comp[cp + 2]; rate := comp[cp + 3]; end;
+        T_MIX2: begin src1 := comp[cp + 2]; src2 := comp[cp + 3]; rate := comp[cp + 4]; sel := comp[cp + 5]; end;
+        T_MIX: begin src1 := comp[cp + 2]; nin := comp[cp + 3]; rate := comp[cp + 4]; sel := comp[cp + 5]; end;
+        T_ISSE, T_SSE: src1 := comp[cp + 2];
+      end;
+    end;
     with cmp[i] do
       case comp[cp] of
         T_CONS: p[i] := (LongInt(comp[cp + 1]) - 128) * 4;
@@ -247,7 +268,7 @@ begin
           if comp[cp + 1] > 30 then ZFail('a CM too big for this build');
           SizeCm(cmp[i], SizeInt(1) shl comp[cp + 1]);
           limit := LongWord(comp[cp + 2]) * 4;
-          for j := 0 to High(cm) do cm[j] := $80000000;
+          FillDWord(cm[0], Length(cm), $80000000);
         end;
         T_ICM: begin
           if comp[cp + 1] > 26 then ZFail('max size for ICM is 26');
@@ -272,7 +293,7 @@ begin
           if comp[cp + 2] >= i then ZFail('MIX2 j >= i');
           c := LongWord(1) shl comp[cp + 1];
           SetLength(a16, SizeInt(1) shl comp[cp + 1]);
-          for j := 0 to High(a16) do a16[j] := 32768;
+          FillWord(a16[0], Length(a16), 32768);
         end;
         T_MIX: begin
           if comp[cp + 1] > 24 then ZFail('a MIX too big for this build');
@@ -282,7 +303,7 @@ begin
           c := LongWord(1) shl comp[cp + 1];
           SizeCm(cmp[i], SizeInt(m) shl comp[cp + 1]);
           { not a power of 2 when m is not: indexed directly, never masked }
-          for j := 0 to High(cm) do cm[j] := LongWord(65536 div m);
+          FillDWord(cm[0], Length(cm), LongWord(65536 div m));
         end;
         T_ISSE: begin
           if comp[cp + 1] > 26 then ZFail('an ISSE too big for this build');
@@ -300,8 +321,8 @@ begin
           if comp[cp + 3] > LongInt(comp[cp + 4]) * 4 then ZFail('SSE start > limit*4');
           SizeCm(cmp[i], SizeInt(32) shl comp[cp + 1]);
           limit := LongWord(comp[cp + 4]) * 4;
-          for j := 0 to High(cm) do
-            cm[j] := (LongWord(Squash(LongInt(j and 31) * 64 - 992)) shl 17) or comp[cp + 3];
+          for q := 0 to 31 do sse32[q] := (LongWord(Squash(q * 64 - 992)) shl 17) or comp[cp + 3];
+          for q := 0 to Length(cm) div 32 - 1 do Move(sse32[0], cm[q * 32], SizeOf(sse32));
         end;
       else
         ZFail('unknown component type');
@@ -454,24 +475,25 @@ begin
   if (cr.ht[h0 + 1] <= cr.ht[h1 + 1]) and (cr.ht[h0 + 1] <= cr.ht[h2 + 1]) then Result := h0
   else if cr.ht[h1 + 1] < cr.ht[h2 + 1] then Result := h1
   else Result := h2;
-  FillChar(cr.ht[Result], 16, 0);
+  { the slot's 16 bytes to 0 (Result is a multiple of 16, inside ht) }
+  PQWord(@cr.ht[Result])[0] := 0;
+  PQWord(@cr.ht[Result])[1] := 0;
   cr.ht[Result] := chk;
 end;
 
 function TModel.Predict: LongInt;
-var i, cp, m, j, w, pq, wt: LongInt; s: LongInt;
+var i, j, w, pq, wt: LongInt; s: LongInt; pw: PLongInt; pp: PLongInt;
 begin
-  cp := 7;
-  for i := 0 to n - 1 do begin
+  for i := 0 to n - 1 do
     with cmp[i] do
-      case comp[cp] of
+      case typ of
         T_CONS: ;
         T_CM: begin
           cxt := h[i] xor LongWord(hmap4);
           p[i] := Stretch(cm[cxt and cmMask] shr 17);
         end;
         T_ICM: begin
-          if (c8 = 1) or ((c8 and $F0) = 16) then c := Find(cmp[i], comp[cp + 1] + 2, h[i] + AsU32(16 * c8));
+          if (c8 = 1) or ((c8 and $F0) = 16) then c := Find(cmp[i], bits + 2, h[i] + AsU32(16 * c8));
           cxt := ht[c + LongWord(hmap4 and 15)];
           p[i] := Stretch(cm[cxt and cmMask] shr 8);
         end;
@@ -482,29 +504,30 @@ begin
             p[i] := Stretch((Z_SDT2K[a] * (LongInt(c) * -2 + 1)) and 32767);
           end;
         end;
-        T_AVG: p[i] := SarLongint(p[comp[cp + 1]] * comp[cp + 3] + p[comp[cp + 2]] * (256 - comp[cp + 3]), 8);
+        T_AVG: p[i] := SarLongint(p[src1] * rate + p[src2] * (256 - rate), 8);
         T_MIX2: begin
-          cxt := (h[i] + LongWord(c8 and comp[cp + 5])) and (c - 1);
+          cxt := (h[i] + LongWord(c8 and sel)) and (c - 1);
           w := a16[cxt];
-          p[i] := SarLongint(w * p[comp[cp + 2]] + (65536 - w) * p[comp[cp + 3]], 16);
+          p[i] := SarLongint(w * p[src1] + (65536 - w) * p[src2], 16);
         end;
         T_MIX: begin
-          m := comp[cp + 3];
-          cxt := h[i] + LongWord(c8 and comp[cp + 5]);
-          cxt := (cxt and (c - 1)) * LongWord(m);
-          s := 0;
-          for j := 0 to m - 1 do
-            s := s + SarLongint(AsI32(cm[cxt + LongWord(j)]), 8) * p[comp[cp + 2] + j];
+          cxt := h[i] + LongWord(c8 and sel);
+          cxt := (cxt and (c - 1)) * LongWord(nin);
+          { the weights cm[cxt ..] and the inputs p[src1 ..], nin of each
+            (InitComponents sized cm so: no index passes it) }
+          pw := PLongInt(@cm[cxt]);
+          pp := @p[src1];
+          s := pza_mix_dot(pw, pp, nin);
           p[i] := Clamp2k(SarLongint(s, 8));
         end;
         T_ISSE: begin
-          if (c8 = 1) or ((c8 and $F0) = 16) then c := Find(cmp[i], comp[cp + 1] + 2, h[i] + AsU32(16 * c8));
+          if (c8 = 1) or ((c8 and $F0) = 16) then c := Find(cmp[i], bits + 2, h[i] + AsU32(16 * c8));
           cxt := ht[c + LongWord(hmap4 and 15)];
-          p[i] := Clamp2k(SarLongint(AsI32(cm[cxt * 2]) * p[comp[cp + 2]] + AsI32(cm[cxt * 2 + 1]) * 64, 16));
+          p[i] := Clamp2k(SarLongint(AsI32(cm[cxt * 2]) * p[src1] + AsI32(cm[cxt * 2 + 1]) * 64, 16));
         end;
         T_SSE: begin
           cxt := (h[i] + LongWord(c8)) * 32;
-          pq := p[comp[cp + 2]] + 992;
+          pq := p[src1] + 992;
           if pq < 0 then pq := 0;
           if pq > 1983 then pq := 1983;
           wt := pq and 63;
@@ -515,18 +538,15 @@ begin
           cxt := cxt + LongWord(wt shr 5);
         end;
       end;
-    Inc(cp, COMPSIZE[comp[cp]]);
-  end;
   Result := Squash(p[n - 1]);
 end;
 
 procedure TModel.Update(y: LongInt);
-var i, cp, m, j, err, w: LongInt; pn: LongWord; k: LongWord;
+var i, j, err, w: LongInt; pn: LongWord; k: LongWord; pw, pp: PLongInt;
 begin
-  cp := 7;
-  for i := 0 to n - 1 do begin
+  for i := 0 to n - 1 do
     with cmp[i] do
-      case comp[cp] of
+      case typ of
         T_CONS: ;
         T_CM: Train(cmp[i], y);
         T_ICM: begin
@@ -555,30 +575,27 @@ begin
         end;
         T_AVG: ;
         T_MIX2: begin
-          err := SarLongint((y * 32767 - Squash(p[i])) * comp[cp + 4], 5);
+          err := SarLongint((y * 32767 - Squash(p[i])) * rate, 5);
           w := a16[cxt];
-          w := w + SarLongint(err * (p[comp[cp + 2]] - p[comp[cp + 3]]) + (1 shl 12), 13);
+          w := w + SarLongint(err * (p[src1] - p[src2]) + (1 shl 12), 13);
           if w < 0 then w := 0;
           if w > 65535 then w := 65535;
           a16[cxt] := w;
         end;
         T_MIX: begin
-          m := comp[cp + 3];
-          err := SarLongint((y * 32767 - Squash(p[i])) * comp[cp + 4], 4);
-          for j := 0 to m - 1 do
-            cm[cxt + LongWord(j)] := AsU32(Clamp512k(AsI32(cm[cxt + LongWord(j)]) +
-              SarLongint(err * p[comp[cp + 2] + j] + (1 shl 12), 13)));
+          err := SarLongint((y * 32767 - Squash(p[i])) * rate, 4);
+          pw := PLongInt(@cm[cxt]);
+          pp := @p[src1];
+          pza_mix_train(pw, pp, nin, err);
         end;
         T_ISSE: begin
           err := y * 32767 - Squash(p[i]);
-          cm[cxt * 2] := AsU32(Clamp512k(AsI32(cm[cxt * 2]) + SarLongint(err * p[comp[cp + 2]] + (1 shl 12), 13)));
+          cm[cxt * 2] := AsU32(Clamp512k(AsI32(cm[cxt * 2]) + SarLongint(err * p[src1] + (1 shl 12), 13)));
           cm[cxt * 2 + 1] := AsU32(Clamp512k(AsI32(cm[cxt * 2 + 1]) + SarLongint(err + 16, 5)));
           ht[c + LongWord(hmap4 and 15)] := StNext(cxt, y);
         end;
         T_SSE: Train(cmp[i], y);
       end;
-    Inc(cp, COMPSIZE[comp[cp]]);
-  end;
   c8 := c8 + c8 + y;
   if c8 >= 256 then begin
     Run(LongWord(c8 - 256));
