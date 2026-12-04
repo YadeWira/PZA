@@ -46,28 +46,33 @@ begin
 end;
 
 procedure Golden(const list, dir: string);
-var sl, parts: TStringList; i, ok: Integer; blk, data: TBytes;
+var sl, parts: TStringList; i, ok, pass: Integer; blk, data: TBytes;
 begin
   sl := TStringList.Create; parts := TStringList.Create;
   try
     sl.LoadFromFile(list);
     ok := 0;
+    { the written-out predictor (pzazpaqspec.inc), then the generic one }
+    for pass := 0 to 1 do begin
+    ZpaqGenericOnly := pass = 1;
     for i := 0 to sl.Count - 1 do begin
       if Trim(sl[i]) = '' then Continue;
       parts.DelimitedText := sl[i];
       data := ReadFile(IncludeTrailingPathDelimiter(dir) + parts[2]);
       blk := ZpaqCompress(Header(parts[1]), data);
       if Hex(blk) <> parts[0] then begin
-        Writeln('FAIL: ', parts[1], ' on ', parts[2], ': not libzpaq''s block');
+        Writeln('FAIL: ', parts[1], ' on ', parts[2], ': not libzpaq''s block (generic: ', ZpaqGenericOnly, ')');
         Halt(1);
       end;
       if Hex(ZpaqDecompress(blk, Length(data))) <> Hex(data) then begin
-        Writeln('FAIL: ', parts[1], ' on ', parts[2], ': does not come back');
+        Writeln('FAIL: ', parts[1], ' on ', parts[2], ': does not come back (generic: ', ZpaqGenericOnly, ')');
         Halt(1);
       end;
       Inc(ok);
     end;
-    Writeln('zpaq: ', ok, ' blocks the same as libzpaq''s, every one back');
+    end;
+    ZpaqGenericOnly := False;
+    Writeln('zpaq: ', ok div 2, ' blocks the same as libzpaq''s, written-out and generic, every one back');
   finally sl.Free; parts.Free; end;
 end;
 

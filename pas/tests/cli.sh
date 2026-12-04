@@ -34,6 +34,10 @@ expect 0 "a --fast"                  "$PZA" a --fast b.zip -o fast.pza
 expect 0 "x of a --fast .pza"        "$PZA" x fast.pza -o fast.zip
 cmp -s b.zip fast.zip && ok "--fast gives the original back" || fail "--fast output differs"
 expect 2 "--fast is for a"           "$PZA" x --fast fast.pza -o fast2.zip
+expect 0 "a --best"                  "$PZA" a --best b.zip -o best.pza
+cmp -s best.pza b.zip.pza && ok "--best: the same .pza below 16 MiB" || fail "--best differs below 16 MiB"
+expect 2 "--best is for a"           "$PZA" t --best best.pza
+expect 2 "--fast and --best"         "$PZA" a --fast --best b.zip -o fb.pza
 expect 1 "x refuses an existing output" "$PZA" x a.gz.pza -o back.gz
 head -c 300 a.gz.pza > bad.pza
 expect 1 "x of a truncated .pza"   "$PZA" x bad.pza -o bad.gz

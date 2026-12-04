@@ -39,7 +39,7 @@ var
   inputs: TStringList;
   outArg: string;          { -o: a name, or a directory }
   outDir: string;          { --output-dir }
-  force, keepCorrupt, dryRun, quiet, noVerify, cleanTemps, fast: Boolean;
+  force, keepCorrupt, dryRun, quiet, noVerify, cleanTemps, fast, best: Boolean;
   threads: Integer;
   { --stats, --json; report's --with-file; bench's -r }
   stats, jsonOut, withFile: Boolean;
@@ -227,6 +227,8 @@ begin
   Writeln('  --keep-corrupt       x: keep output that does not verify as NAME.corrupt');
   Writeln('  --fast               a: zpaq -m4''s model instead of -m5''s: about 3 times as');
   Writeln('                       fast, a few percent larger (x reads both)');
+  Writeln('  --best               a: -m5''s model in blocks of 64 MiB, not 16: about 3%');
+  Writeln('                       smaller for files of more than 16 MiB, on fewer threads');
   Writeln('  --no-verify          a: do not decompress the stream to check it before writing:');
   Writeln('                       faster, but a codec bug would only show when extracting');
   Writeln('                       (the hash catches it then)');
@@ -311,7 +313,7 @@ var i: Integer; a, v: string; n: Integer; onlyFiles: Boolean;
 begin
   command := cmNone; inputs := TStringList.Create;
   outArg := ''; outDir := ''; force := False; keepCorrupt := False; dryRun := False; quiet := False;
-  noVerify := False; cleanTemps := False; fast := False;
+  noVerify := False; cleanTemps := False; fast := False; best := False;
   stats := False; jsonOut := False; withFile := False; runs := 3; runsGiven := False; thGiven := False;
   cpuGiven := False;
   threads := DefaultThreads;
@@ -360,6 +362,7 @@ begin
     else if a = '--keep-corrupt' then keepCorrupt := True
     else if a = '--no-verify' then noVerify := True
     else if a = '--fast' then fast := True
+    else if a = '--best' then best := True
     else if a = '--clean-temps' then cleanTemps := True
     else if a = '--no-sync' then SyncToDisk := False
     else if a = '--stats' then stats := True
@@ -396,6 +399,8 @@ begin
     UsageError(args[CommandIndex] + ' writes nothing');
   if noVerify and (command <> cmCompress) then UsageError('--no-verify is for a');
   if fast and (command <> cmCompress) then UsageError('--fast is for a');
+  if best and (command <> cmCompress) then UsageError('--best is for a');
+  if fast and best then UsageError('--fast or --best, not both');
   if stats and not (command in [cmCompress, cmExtract, cmTest]) then UsageError('--stats is for a, x and t');
   if jsonOut and not (command in [cmCompress, cmExtract, cmTest, cmInfo, cmList]) then
     UsageError('--json is for a, x, t, info and list');
@@ -801,6 +806,7 @@ begin
   if not ReadWhole(f, d) then Exit;
   if PdaIsPda(d) then begin Fail(f + ': already a .pza'); Exit; end;
   if fast then r := Pack(d, pza, not noVerify, ZLEVEL_FAST)
+  else if best then r := Pack(d, pza, not noVerify, ZLEVEL_BEST)
   else r := Pack(d, pza, not noVerify, ZLEVEL_STRONG);
   if not r.Ok then begin Fail(f + ': ' + r.Text); Exit; end;
   path := OutputPath(f, AName(f));

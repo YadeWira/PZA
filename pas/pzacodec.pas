@@ -35,8 +35,8 @@
     deflate segments' bytes (what they inflate to), one after another;
     through the model (with MODEL_ZPAQ_BLOCKS, the zpaq blocks one after
     another)
-  The encoder cuts data longer than ZPAQ_BLOCK into the fewest blocks of
-  at most ZPAQ_BLOCK bytes, of sizes as even as can be (the first ones a
+  The encoder cuts data longer than ZPAQ_BLOCK (4 times that at
+  ZLEVEL_BEST) into the fewest blocks of at most that many bytes, of sizes as even as can be (the first ones a
   byte longer): a cut that depends on the data's length alone, so that the
   payload is the same on every machine, whatever its threads. The blocks
   are coded and decoded at once on CodecThreads threads.
@@ -369,7 +369,7 @@ end;
 
 function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
   level: Integer): Boolean;
-var segs: TCodecSegs; o, dt: TOut; i, nb, at: SizeInt; blk: TBytes; bs: TBlocks;
+var segs: TCodecSegs; o, dt: TOut; i, nb, at, bsize: SizeInt; blk: TBytes; bs: TBlocks;
 begin
   payload := nil;
   if not CodecSegments(a, segs, st) then Exit(False);
@@ -381,7 +381,11 @@ begin
     if segs[i].kind = SEG_DEFLATE then dt.Bytes(segs[i].plain, 0, Length(segs[i].plain));
   SetLength(dt.b, dt.n);
   nb := 1;
-  if (level <> 0) and (CodecBlock > 0) then nb := (dt.n + CodecBlock - 1) div CodecBlock;
+  if (level <> 0) and (CodecBlock > 0) then begin
+    bsize := CodecBlock;
+    if level = ZLEVEL_BEST then bsize := 4 * CodecBlock;
+    nb := (dt.n + bsize - 1) div bsize;
+  end;
   o.Byte1(CODEC_VERSION);
   if level = 0 then o.Byte1(MODEL_NONE)
   else if nb <= 1 then o.Byte1(MODEL_ZPAQ)

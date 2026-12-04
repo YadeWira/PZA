@@ -45,7 +45,9 @@ type
 
 { The .pza bytes for a file. Does not verify: the caller decodes and
   compares before writing anything. level: the model's, ZLEVEL_STRONG (zpaq
-  -m5's, the default) or ZLEVEL_FAST (-m4's: about 3 times as fast). }
+  -m5's, the default), ZLEVEL_FAST (-m4's: about 3 times as fast) or
+  ZLEVEL_BEST (-m5's in blocks of 64 MiB, not 16: a few percent smaller
+  above 16 MiB, on fewer threads). }
 function PdaEncode(const a: TBytes; out st: TPdaStats; level: Integer = ZLEVEL_STRONG): TBytes;
 
 { The original file. Raises EPdaFormat on a damaged or foreign input;

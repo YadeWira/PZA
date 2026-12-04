@@ -48,6 +48,9 @@ function ZpaqDecompress(const blk: TBytes; maxOut: SizeInt): TBytes;
 const
   ZLEVEL_FAST = 4;     { zpaq-std's -m4 }
   ZLEVEL_STRONG = 5;   { zpaq-std's -m5 }
+  { -m5's model too, in blocks 4 times as large (pzacodec): zpaq's own
+    -m5 blocks, of 64 MiB }
+  ZLEVEL_BEST = 6;
 
 { The model PZA compresses data with at a level: zpaq-std's -m4 or -m5,
   blocks of 16 MiB (data up to that) or 64 MiB, its text variant when the
@@ -62,6 +65,11 @@ function ZpaqModelHeader(level: Integer; const data: TBytes): TBytes;
 function LooksLikeText(const data: TBytes): Boolean;
 
 { For the tests: a model's header by name (m4b4binary ... m5b6text) }
+var
+  { For the tests: True, the generic predictor even for a header
+    pzazpaqspec.inc knows (test_zpaq checks both against libzpaq) }
+  ZpaqGenericOnly: Boolean = False;
+
 function ZpaqConfigByName(const name: string): TBytes;
 
 implementation
@@ -92,6 +100,12 @@ type
     a16: array of Word;
   end;
 
+  TModel = class;
+  { a predictor written out for one header (pzazpaqspec.inc) }
+  TSpecPredict = function(md: TModel): LongInt;
+  TSpecUpdate = procedure(md: TModel; y: LongInt);
+  TSpecRun = procedure(md: TModel; input: LongWord);
+
   { the ZPAQL machine (HCOMP only) and the predictor over it }
   TModel = class
     { the header: comp[0..cend) (hsize hh hm ph pm n, components, 0) and
@@ -113,6 +127,11 @@ type
     n: Integer;
     squasht: array[0..4095] of Word;
     stretcht: array[0..32767] of SmallInt;
+    { for a header pzazpaqspec.inc knows (all of PZA's), its written-out
+      Predict, Update and Run, else nil }
+    specPredict: TSpecPredict;
+    specUpdate: TSpecUpdate;
+    specRun: TSpecRun;
     constructor Create(const hdr: TBytes);
     procedure Run(input: LongWord);
     function Predict: LongInt;
@@ -124,6 +143,7 @@ type
     function Stretch(x: LongInt): LongInt; inline;
     function Find(var cr: TComponent; sizebits: Integer; cx: LongWord): LongWord;
     procedure Train(var cr: TComponent; y: LongInt); inline;
+    procedure EndBit(y: LongInt); inline;
   end;
 
 { the same 32 bits read as the other type (libzpaq's int and U32 share
@@ -168,6 +188,8 @@ begin
                      (LongInt(Z_SNS[state * 4 + 2]) + Z_SNS[state * 4 + 3] + 1));
 end;
 
+{$I pzazpaqspec.inc}
+
 { ---- the header ---- }
 
 constructor TModel.Create(const hdr: TBytes);
@@ -203,6 +225,8 @@ begin
   InitTables;
   InitComponents;
   c8 := 1; hmap4 := 1;
+  if ZpaqGenericOnly then begin specPredict := nil; specUpdate := nil; specRun := nil; end
+  else SpecFor(hdr, specPredict, specUpdate, specRun);
 end;
 
 procedure TModel.InitTables;
@@ -352,6 +376,7 @@ var op: Byte; t: LongWord;
     pc := pc + ((LongInt(hcode[pc]) + 128) and 255) - 127;
   end;
 begin
+  if specRun <> nil then begin specRun(Self, input); Exit; end;
   pc := 0;
   a := input;
   repeat
@@ -484,6 +509,7 @@ end;
 function TModel.Predict: LongInt;
 var i, j, w, pq, wt: LongInt; s: LongInt; pw: PLongInt; pp: PLongInt;
 begin
+  if specPredict <> nil then Exit(specPredict(Self));
   for i := 0 to n - 1 do
     with cmp[i] do
       case typ of
@@ -541,9 +567,26 @@ begin
   Result := Squash(p[n - 1]);
 end;
 
+{ after each bit: the next bit's context, and after a byte the HCOMP's }
+procedure TModel.EndBit(y: LongInt);
+var i: Integer;
+begin
+  c8 := c8 + c8 + y;
+  if c8 >= 256 then begin
+    Run(LongWord(c8 - 256));
+    hmap4 := 1;
+    c8 := 1;
+    for i := 0 to n - 1 do h[i] := hm[LongWord(i) and hMask];
+  end else if (c8 >= 16) and (c8 < 32) then
+    hmap4 := ((hmap4 and $F) shl 5) or (y shl 4) or 1
+  else
+    hmap4 := (hmap4 and $1F0) or (((hmap4 and $F) * 2 + y) and $F);
+end;
+
 procedure TModel.Update(y: LongInt);
 var i, j, err, w: LongInt; pn: LongWord; k: LongWord; pw, pp: PLongInt;
 begin
+  if specUpdate <> nil then begin specUpdate(Self, y); Exit; end;
   for i := 0 to n - 1 do
     with cmp[i] do
       case typ of
@@ -596,16 +639,7 @@ begin
         end;
         T_SSE: Train(cmp[i], y);
       end;
-  c8 := c8 + c8 + y;
-  if c8 >= 256 then begin
-    Run(LongWord(c8 - 256));
-    hmap4 := 1;
-    c8 := 1;
-    for i := 0 to n - 1 do h[i] := hm[LongWord(i) and hMask];
-  end else if (c8 >= 16) and (c8 < 32) then
-    hmap4 := ((hmap4 and $F) shl 5) or (y shl 4) or 1
-  else
-    hmap4 := (hmap4 and $1F0) or (((hmap4 and $F) * 2 + y) and $F);
+  EndBit(y);
 end;
 
 { ---- the model's choice ---- }

@@ -96,11 +96,12 @@ end;
   on 1 and 3 threads, back on 1 to 4, damage refused. outName: where the
   payload goes (CI hashes it). }
 procedure Blocks(const f, outName: string);
-var a, p1, p3, back, d: TBytes; st: TCodecStats; i, k, tab: SizeInt; ok: Boolean;
+var a, p1, p3, back, d: TBytes; st: TCodecStats; segs: TCodecSegs; i, k, tab: SizeInt; ok: Boolean;
 begin
   a := ReadFile(f);
-  { a third of the file: its data are a little more (the streams' bytes) }
-  CodecBlock := Length(a) div 3 + 1;
+  { a third of the file's data (its raw bytes and what its streams hold) }
+  CodecSegments(a, segs, st);
+  CodecBlock := SizeInt(st.RawBytes + st.PlainBytes) div 3 + 1;
   CodecThreads := 1;
   Check(CodecEncode(a, p1, st, ZLEVEL_FAST), 'blocks: encode');
   CodecThreads := 3;
@@ -149,6 +150,12 @@ begin
       Check(ok or not Same(back, a), 'blocks: byte ' + IntToStr(i) + ' flipped, nothing said');
     end;
   end;
+  { ZLEVEL_BEST: blocks 4 times as large, here the whole file in one;
+    MODEL_ZPAQ, back }
+  CodecThreads := 2;
+  Check(CodecEncode(a, p3, st, ZLEVEL_BEST), 'best: encode');
+  Check((Length(p3) > 1) and (p3[1] = MODEL_ZPAQ), 'best: one block');
+  Check(Same(CodecDecode(p3, Length(a)), a), 'best: back');
   CodecBlock := ZPAQ_BLOCK;
   CodecThreads := 1;
   if outName <> '' then WriteFile(outName, p1);
