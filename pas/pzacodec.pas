@@ -6,13 +6,16 @@
   the bytes it holds and the recipe that writes it again bit for bit
   (pzadefl, over PPA's engine). The containers are only read to find where
   streams start: a candidate becomes a stream only when its recipe gives it
-  back exactly, so a container read wrong costs ratio, never bytes.
+  back exactly, so a container read wrong costs ratio, never bytes. A
+  file with no stream (another format, a zip of stored entries) is one raw
+  segment: the model still codes it.
 
   Found today:
     - gzip: every member, one after another (RFC 1952: FEXTRA, FNAME,
       FCOMMENT, FHCRC);
     - zip: the local headers from the start of the file, entries of method
-      8 (deflate), with or without a data descriptor, zip64 sizes;
+      8 (deflate), with or without a data descriptor, zip64 sizes; past a
+      header that does not fit, the next local header's signature;
     - a zlib stream at the start of the file (a bare .zlib, a git object).
 
   The payload (codec version 1):
@@ -101,8 +104,10 @@ var
   this one's and zpaq-std's pza1). False when no stream was found. }
 function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats): Boolean;
 
-{ The payload for a file; False when no stream was found (the caller
-  stores the file). }
+{ The payload for a file: its streams as recipes and their bytes, and
+  every other byte as it is, all through the model; a file with no stream
+  is one raw segment, still through the model. False for an empty file
+  (the caller stores it, as it does a payload not smaller than the file). }
 function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
   level: Integer = ZLEVEL_STRONG): Boolean;
 
@@ -227,7 +232,22 @@ begin
   end;
 end;
 
-{ zip's local headers from p on }
+{ the next local header's signature from p on, or -1 }
+function NextLocal(const a: TBytes; p: SizeInt): SizeInt;
+begin
+  if p < 0 then p := 0;
+  while p + 4 <= Length(a) do begin
+    if Sig(a, p, 3, 4) then Exit(p);
+    Inc(p);
+  end;
+  Result := -1;
+end;
+
+{ zip's local headers from p on. A header whose sizes do not fit the file
+  (Krita writes its "mimetype" entry so), or an entry of unknown size whose
+  stream is not taken, sends the scan to the next local header's signature
+  after it: a signature found inside other data costs a refused candidate,
+  never bytes. }
 procedure ScanZip(var b: TBuilder; p: SizeInt);
 var flags, method, nl, el, id, sz: LongWord; csize, usize: QWord; d, q, e, used, len, maxLen: SizeInt;
     z64, known: Boolean;
@@ -241,7 +261,7 @@ begin
     nl := U16(b.a, p + 26);
     el := U16(b.a, p + 28);
     d := p + 30 + SizeInt(nl) + SizeInt(el);
-    if d > len then Exit;
+    if d > len then begin p := NextLocal(b.a, p + 4); Continue; end;
     { zip64: the sizes in the extra field 1, those the header gives as FFFFFFFF }
     z64 := False;
     q := p + 30 + SizeInt(nl); e := d;
@@ -259,7 +279,10 @@ begin
     end;
     { the size is known unless a data descriptor gives it after the data }
     known := ((flags and 8) = 0) or (csize <> 0);
-    if known and (csize > QWord(len - d)) then Exit;
+    if known and (csize > QWord(len - d)) then begin
+      { sizes that do not fit: the stream, if any, as an entry of unknown size }
+      known := False;
+    end;
     used := 0;
     if (method = 8) and ((flags and 1) = 0) then begin
       if known then maxLen := SizeInt(csize) else maxLen := len - d;
@@ -267,7 +290,7 @@ begin
     end;
     if known then e := d + SizeInt(csize)
     else if used > 0 then e := d + used
-    else Exit;
+    else begin p := NextLocal(b.a, d); Continue; end;
     if (flags and 8) <> 0 then begin
       if Sig(b.a, e, 7, 8) then Inc(e, 4);
       if z64 then Inc(e, 20) else Inc(e, 12);
@@ -372,7 +395,8 @@ function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
 var segs: TCodecSegs; o, dt: TOut; i, nb, at, bsize: SizeInt; blk: TBytes; bs: TBlocks;
 begin
   payload := nil;
-  if not CodecSegments(a, segs, st) then Exit(False);
+  CodecSegments(a, segs, st);
+  if Length(a) = 0 then Exit(False);
   o := Default(TOut);
   dt := Default(TOut);
   for i := 0 to High(segs) do

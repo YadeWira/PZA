@@ -3,7 +3,7 @@
   A whole file to a .pza and back, for the command: the coder (pzaformat)
   with the checks around it, timed by stage (pzastage).
 
-  Pack: code it (today: store it, see pzaformat) and, unless asked not to, decode the result and
+  Pack: code it (pzaformat) and, unless asked not to, decode the result and
   compare it with the input. A stream that does not come back is a bug in
   PZA (EPdaVerify): nothing is written.
   Unpack: read the header, refuse a declared size above the caller's cap

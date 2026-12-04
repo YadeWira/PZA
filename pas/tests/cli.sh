@@ -38,6 +38,18 @@ expect 0 "a --best"                  "$PZA" a --best b.zip -o best.pza
 cmp -s best.pza b.zip.pza && ok "--best: the same .pza below 16 MiB" || fail "--best differs below 16 MiB"
 expect 2 "--best is for a"           "$PZA" t --best best.pza
 expect 2 "--fast and --best"         "$PZA" a --fast --best b.zip -o fb.pza
+cp "$HERE/tests/samples/plain.txt" p.txt
+expect 0 "a of a file with no stream" "$PZA" a p.txt
+[ "$(wc -c < p.txt.pza)" -lt "$(wc -c < p.txt)" ] && ok "a file with no stream still coded smaller" || fail "no-stream file not coded"
+expect 0 "its x"                     "$PZA" x p.txt.pza -o p2.txt
+cmp -s p.txt p2.txt && ok "it comes back" || fail "no-stream file differs"
+# a first local header whose sizes do not fit (as Krita writes): the
+# scan goes on, and the zip's 4 streams are taken all the same
+python3 -c 'import struct,sys; a=bytearray(open("b.zip","rb").read()); a[18:22]=struct.pack("<I",0x7fffffff); open("bad.zip","wb").write(a)'
+"$PZA" info --json bad.zip | grep -q '"streams":4,' && ok "a bad local header: the 4 streams taken" || fail "bad local header"
+expect 0 "its a"                     "$PZA" a bad.zip
+expect 0 "its x"                     "$PZA" x bad.zip.pza -o bad2.zip
+cmp -s bad.zip bad2.zip && ok "it comes back" || fail "bad.zip differs"
 expect 1 "x refuses an existing output" "$PZA" x a.gz.pza -o back.gz
 head -c 300 a.gz.pza > bad.pza
 expect 1 "x of a truncated .pza"   "$PZA" x bad.pza -o bad.gz

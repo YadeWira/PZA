@@ -12,8 +12,9 @@
         30     -  payload
 
   Flag 0: the payload is pzacodec's (a file's segments: its deflate
-  streams as the bytes they hold and their recipes, the rest as it is).
-  A file with no stream PZA takes, or whose coded payload would not be
+  streams as the bytes they hold and their recipes, the rest as it is,
+  all through the model; a file with no stream is coded as one raw
+  segment). An empty file, or one whose coded payload would not be
   smaller, is stored. }
 unit pzaformat;
 
