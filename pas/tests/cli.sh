@@ -30,6 +30,10 @@ expect 0 "list"                    "$PZA" list a.gz.pza
 expect 0 "info on a file and its .pza"    "$PZA" info a.gz a.gz.pza
 expect 0 "x -o"                    "$PZA" x a.gz.pza -o back.gz
 cmp -s a.gz back.gz && ok "x gives the original" || fail "x output differs"
+expect 0 "a --fast"                  "$PZA" a --fast b.zip -o fast.pza
+expect 0 "x of a --fast .pza"        "$PZA" x fast.pza -o fast.zip
+cmp -s b.zip fast.zip && ok "--fast gives the original back" || fail "--fast output differs"
+expect 2 "--fast is for a"           "$PZA" x --fast fast.pza -o fast2.zip
 expect 1 "x refuses an existing output" "$PZA" x a.gz.pza -o back.gz
 head -c 300 a.gz.pza > bad.pza
 expect 1 "x of a truncated .pza"   "$PZA" x bad.pza -o bad.gz

@@ -23,7 +23,7 @@ unit pzaformat;
 
 interface
 
-uses SysUtils, pzablake3, pzacodec;
+uses SysUtils, pzablake3, pzacodec, pzazpaq;
 
 const
   PZA_FORMAT = 1;
@@ -44,8 +44,9 @@ type
   end;
 
 { The .pza bytes for a file. Does not verify: the caller decodes and
-  compares before writing anything. }
-function PdaEncode(const a: TBytes; out st: TPdaStats): TBytes;
+  compares before writing anything. level: the model's, ZLEVEL_STRONG (zpaq
+  -m5's, the default) or ZLEVEL_FAST (-m4's: about 3 times as fast). }
+function PdaEncode(const a: TBytes; out st: TPdaStats; level: Integer = ZLEVEL_STRONG): TBytes;
 
 { The original file. Raises EPdaFormat on a damaged or foreign input;
   checks the size and the BLAKE3 stored in the header. }
@@ -81,13 +82,13 @@ begin
             (c[2] = PZA_MAGIC[2]) and (c[3] = PZA_MAGIC[3]);
 end;
 
-function PdaEncode(const a: TBytes; out st: TPdaStats): TBytes;
+function PdaEncode(const a: TBytes; out st: TPdaStats; level: Integer): TBytes;
 var h: THash16; i: Integer; payload: TBytes; coded: Boolean;
 begin
   st := Default(TPdaStats);
   h := Blake3_128(a);
   { coded only when smaller than the file: else it goes as it is }
-  coded := CodecEncode(a, payload, st.codec) and (Length(payload) < Length(a));
+  coded := CodecEncode(a, payload, st.codec, level) and (Length(payload) < Length(a));
   st.Streams := st.codec.Streams;
   if not coded then begin
     payload := a;

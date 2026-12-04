@@ -18,7 +18,7 @@ unit pzapack;
 
 interface
 
-uses SysUtils, pzablake3, pzaformat, pzastage, pzalimits;
+uses SysUtils, pzablake3, pzaformat, pzastage, pzalimits, pzazpaq;
 
 type
   { The header of a .pza (pzaformat): what list and info show. }
@@ -64,8 +64,10 @@ function PdaOpen(const c: TBytes; out h: TPdaHeader; out why: string): Boolean;
 
 { The original file -> .pza. verify: decode the result and compare it
   with the input before handing it out (pza a --no-verify: False; x checks
-  the hash in any case). Raises EPdaVerify when it does not come back. }
-function Pack(const original: TBytes; out pza: TBytes; verify: Boolean = True): TPackResult;
+  the hash in any case). Raises EPdaVerify when it does not come back.
+  level: the model's (pzaformat.PdaEncode). }
+function Pack(const original: TBytes; out pza: TBytes; verify: Boolean = True;
+  level: Integer = ZLEVEL_STRONG): TPackResult;
 
 { .pza -> the original. maxOutput: the largest original accepted. With
   ukHashMismatch and ukSizeMismatch, `original` holds what was decoded (for
@@ -137,13 +139,13 @@ begin
   Result := (Length(a) = Length(b)) and ((Length(a) = 0) or CompareMem(@a[0], @b[0], Length(a)));
 end;
 
-function Pack(const original: TBytes; out pza: TBytes; verify: Boolean): TPackResult;
+function Pack(const original: TBytes; out pza: TBytes; verify: Boolean; level: Integer): TPackResult;
 var back: TBytes;
 begin
   pza := nil;
   Result := PackFail(ukOk);
   StageEnter(stEncode);
-  pza := PdaEncode(original, Result.stats);
+  pza := PdaEncode(original, Result.stats, level);
   Result.stored := (pza[5] and PZA_FLAG_STORED) <> 0;
   if verify then begin
     StageEnter(stVerify);

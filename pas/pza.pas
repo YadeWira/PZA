@@ -29,7 +29,7 @@ uses
   { the commands for reporting and checking (doc/CLI.md); each format's
     info provider registers itself, the .pza's first (a stored .pza holds
     the file as it is) }
-  pzastage, pzainfo, pzainfopza, pzasysinfo, pzareport, pzabench, pzaselftest;
+  pzastage, pzainfo, pzainfopza, pzasysinfo, pzareport, pzabench, pzaselftest, pzazpaq;
 
 type
   TCommand = (cmNone, cmCompress, cmExtract, cmList, cmTest, cmInfo, cmReport, cmBench, cmSelftest);
@@ -39,7 +39,7 @@ var
   inputs: TStringList;
   outArg: string;          { -o: a name, or a directory }
   outDir: string;          { --output-dir }
-  force, keepCorrupt, dryRun, quiet, noVerify, cleanTemps: Boolean;
+  force, keepCorrupt, dryRun, quiet, noVerify, cleanTemps, fast: Boolean;
   threads: Integer;
   { --stats, --json; report's --with-file; bench's -r }
   stats, jsonOut, withFile: Boolean;
@@ -224,6 +224,8 @@ begin
   Writeln('                       a file is coded on one thread');
   Writeln('  --max-output=SIZE    x, t: refuse a declared original above SIZE (256M; 0 = no limit)');
   Writeln('  --keep-corrupt       x: keep output that does not verify as NAME.corrupt');
+  Writeln('  --fast               a: zpaq -m4''s model instead of -m5''s: about 3 times as');
+  Writeln('                       fast, a few percent larger (x reads both)');
   Writeln('  --no-verify          a: do not decompress the stream to check it before writing:');
   Writeln('                       faster, but a codec bug would only show when extracting');
   Writeln('                       (the hash catches it then)');
@@ -308,7 +310,7 @@ var i: Integer; a, v: string; n: Integer; onlyFiles: Boolean;
 begin
   command := cmNone; inputs := TStringList.Create;
   outArg := ''; outDir := ''; force := False; keepCorrupt := False; dryRun := False; quiet := False;
-  noVerify := False; cleanTemps := False;
+  noVerify := False; cleanTemps := False; fast := False;
   stats := False; jsonOut := False; withFile := False; runs := 3; runsGiven := False; thGiven := False;
   cpuGiven := False;
   threads := DefaultThreads;
@@ -356,6 +358,7 @@ begin
     else if (a = '-q') or (a = '--quiet') then quiet := True
     else if a = '--keep-corrupt' then keepCorrupt := True
     else if a = '--no-verify' then noVerify := True
+    else if a = '--fast' then fast := True
     else if a = '--clean-temps' then cleanTemps := True
     else if a = '--no-sync' then SyncToDisk := False
     else if a = '--stats' then stats := True
@@ -391,6 +394,7 @@ begin
   if (command in [cmList, cmTest, cmInfo, cmBench, cmSelftest]) and ((outArg <> '') or (outDir <> '')) then
     UsageError(args[CommandIndex] + ' writes nothing');
   if noVerify and (command <> cmCompress) then UsageError('--no-verify is for a');
+  if fast and (command <> cmCompress) then UsageError('--fast is for a');
   if stats and not (command in [cmCompress, cmExtract, cmTest]) then UsageError('--stats is for a, x and t');
   if jsonOut and not (command in [cmCompress, cmExtract, cmTest, cmInfo, cmList]) then
     UsageError('--json is for a, x, t, info and list');
@@ -795,7 +799,8 @@ var d, pza: TBytes; r: TPackResult; path: string;
 begin
   if not ReadWhole(f, d) then Exit;
   if PdaIsPda(d) then begin Fail(f + ': already a .pza'); Exit; end;
-  r := Pack(d, pza, not noVerify);
+  if fast then r := Pack(d, pza, not noVerify, ZLEVEL_FAST)
+  else r := Pack(d, pza, not noVerify, ZLEVEL_STRONG);
   if not r.Ok then begin Fail(f + ': ' + r.Text); Exit; end;
   path := OutputPath(f, AName(f));
   if asyncCommit then begin
