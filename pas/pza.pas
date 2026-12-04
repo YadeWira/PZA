@@ -29,7 +29,7 @@ uses
   { the commands for reporting and checking (doc/CLI.md); each format's
     info provider registers itself, the .pza's first (a stored .pza holds
     the file as it is) }
-  pzastage, pzainfo, pzainfopza, pzasysinfo, pzareport, pzabench, pzaselftest, pzazpaq;
+  pzastage, pzainfo, pzainfopza, pzainfodefl, pzasysinfo, pzareport, pzabench, pzaselftest, pzazpaq;
 
 type
   TCommand = (cmNone, cmCompress, cmExtract, cmList, cmTest, cmInfo, cmReport, cmBench, cmSelftest);
