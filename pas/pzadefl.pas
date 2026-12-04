@@ -33,6 +33,13 @@ const
 type
   TStreamFraming = (sfRaw, sfZlib);
 
+  { a recipe of kind 0 (zlib's parameters) as zpaq-std's codec pza1 holds
+    it, the arguments of PPA's deflate.zl: flags bit 0 a bare deflate
+    stream, bit 1 the Adler-32 written }
+  TZlibRecipe = record
+    level, strategy, memLevel, wbits, flags, h0, h1, endPad: Byte;
+  end;
+
   TPzaDefl = class
     maxPlain: SizeInt;
     havePrev: Boolean;
@@ -53,6 +60,11 @@ type
     { whether a recipe is of a later PZA (a version above
       PZA_RECIPE_VERSION_MAX) }
     class function TooNew(const recipe: TBytes): Boolean;
+    { a recipe of Analyze's for plain as a TZlibRecipe: True for kind 0 of
+      levels 1 to 9 (level 0, stored blocks, is not deflate.zl's) }
+    class function AsZlib(const plain, recipe: TBytes; out z: TZlibRecipe): Boolean;
+    { a TZlibRecipe's stream for plain; False on parameters out of range }
+    function RebuildZlib(const plain: TBytes; const z: TZlibRecipe; out stream: TBytes): Boolean;
   private
     procedure TrimScratch;
   end;
@@ -150,6 +162,41 @@ end;
 class function TPzaDefl.TooNew(const recipe: TBytes): Boolean;
 begin
   Result := (Length(recipe) > 0) and (recipe[0] > PZA_RECIPE_VERSION_MAX);
+end;
+
+class function TPzaDefl.AsZlib(const plain, recipe: TBytes; out z: TZlibRecipe): Boolean;
+var pos: SizeInt; r: TDeflRecipe;
+begin
+  z := Default(TZlibRecipe);
+  Result := False;
+  if (Length(recipe) < 2) or (recipe[0] < 3) or (recipe[0] > PZA_RECIPE_VERSION_MAX) then Exit;
+  pos := 1;
+  if ReadRecipe(recipe, pos, Length(plain), 0, r) <> rrOk then Exit;
+  if (pos <> Length(recipe)) or (r.kind <> RECIPE_ZLIB) or (Length(r.tail) > 0) then Exit;
+  if (r.prm.level < 1) or (r.prm.level > 9) then Exit;
+  z.level := r.prm.level; z.strategy := r.prm.strategy;
+  z.memLevel := r.prm.memLevel; z.wbits := r.prm.wbits;
+  z.flags := Ord(r.raw) or (Ord(r.adlerOk) shl 1);
+  z.h0 := r.header[0]; z.h1 := r.header[1]; z.endPad := r.endPad;
+  Result := True;
+end;
+
+function TPzaDefl.RebuildZlib(const plain: TBytes; const z: TZlibRecipe; out stream: TBytes): Boolean;
+var r: TDeflRecipe;
+begin
+  stream := nil;
+  Result := False;
+  if (z.level < 1) or (z.level > 9) or (z.strategy > 4) or (z.memLevel < 1) or (z.memLevel > 9) or
+     (z.wbits < 8) or (z.wbits > 15) or (z.flags > 3) then Exit;
+  r := Default(TDeflRecipe);
+  r.kind := RECIPE_ZLIB;
+  r.prm.level := z.level; r.prm.strategy := z.strategy;
+  r.prm.memLevel := z.memLevel; r.prm.wbits := z.wbits;
+  r.raw := (z.flags and 1) <> 0; r.adlerOk := (z.flags and 2) <> 0;
+  r.header[0] := z.h0; r.header[1] := z.h1; r.endPad := z.endPad;
+  Result := ppapreflate.Rebuild(plain, r, stream, 1, @scratch);
+  TrimScratch;
+  if not Result then stream := nil;
 end;
 
 function TPzaDefl.Rebuild(const plain, recipe: TBytes; out stream: TBytes): Boolean;

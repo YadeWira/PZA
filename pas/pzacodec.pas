@@ -64,6 +64,19 @@ type
 
   ECodec = class(Exception);
 
+  { a segment of a file: SEG_RAW, the bytes a[pos .. pos+len); SEG_DEFLATE,
+    the stream there, the bytes it holds and its recipe (pzadefl) }
+  TCodecSeg = record
+    kind: Byte;
+    pos, len: SizeInt;
+    plain, recipe: TBytes;
+  end;
+  TCodecSegs = array of TCodecSeg;
+
+{ A file's segments, in order, covering it all (the codecs' common part:
+  this one's and zpaq-std's pza1). False when no stream was found. }
+function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats): Boolean;
+
 { The payload for a file; False when no stream was found (the caller
   stores the file). }
 function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
@@ -77,11 +90,7 @@ function CodecDecode(const p: TBytes; cap: QWord): TBytes;
 implementation
 
 type
-  TSeg = record
-    kind: Byte;
-    pos, len: SizeInt;           { in the file: where, and how many bytes }
-    plain, recipe: TBytes;       { SEG_DEFLATE }
-  end;
+  TSeg = TCodecSeg;
 
   TBuilder = record
     a: TBytes;
@@ -287,11 +296,9 @@ begin
   Inc(n, count);
 end;
 
-function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
-  level: Integer): Boolean;
-var bd: TBuilder; o, dt: TOut; i: SizeInt; blk: TBytes;
+function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats): Boolean;
+var bd: TBuilder;
 begin
-  payload := nil;
   bd := Default(TBuilder);
   bd.a := a;
   bd.defl := TPzaDefl.Create(MAX_PLAIN);
@@ -304,13 +311,22 @@ begin
     bd.defl.Free;
   end;
   st := bd.st;
-  if st.Streams = 0 then Exit(False);
+  segs := Copy(bd.segs, 0, bd.n);
+  Result := st.Streams > 0;
+end;
+
+function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
+  level: Integer): Boolean;
+var segs: TCodecSegs; o, dt: TOut; i: SizeInt; blk: TBytes;
+begin
+  payload := nil;
+  if not CodecSegments(a, segs, st) then Exit(False);
   o := Default(TOut);
   o.Byte1(CODEC_VERSION);
   if level = 0 then o.Byte1(MODEL_NONE) else o.Byte1(MODEL_ZPAQ);
-  o.VarInt(bd.n);
-  for i := 0 to bd.n - 1 do
-    with bd.segs[i] do begin
+  o.VarInt(Length(segs));
+  for i := 0 to High(segs) do
+    with segs[i] do begin
       o.Byte1(kind);
       if kind = SEG_RAW then o.VarInt(len)
       else begin
@@ -321,10 +337,10 @@ begin
       end;
     end;
   dt := Default(TOut);
-  for i := 0 to bd.n - 1 do
-    if bd.segs[i].kind = SEG_RAW then dt.Bytes(a, bd.segs[i].pos, bd.segs[i].len);
-  for i := 0 to bd.n - 1 do
-    if bd.segs[i].kind = SEG_DEFLATE then dt.Bytes(bd.segs[i].plain, 0, Length(bd.segs[i].plain));
+  for i := 0 to High(segs) do
+    if segs[i].kind = SEG_RAW then dt.Bytes(a, segs[i].pos, segs[i].len);
+  for i := 0 to High(segs) do
+    if segs[i].kind = SEG_DEFLATE then dt.Bytes(segs[i].plain, 0, Length(segs[i].plain));
   SetLength(dt.b, dt.n);
   if level = 0 then o.Bytes(dt.b, 0, dt.n)
   else begin

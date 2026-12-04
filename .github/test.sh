@@ -27,6 +27,21 @@ for f in tests/samples/*; do
   cmp -s "$f" "$D/x/$n" || { echo "FAIL: $n does not come back"; exit 1; }
 done
 echo "every sample back"
+# zpaq-std's codec pza1: its ZPAQL up to date with its sources (and the
+# compiler's own tests), every sample through its stream and back, and its
+# PCOMP in zpaqlvm on the samples, one block of segments (its streams are
+# hashed with the .pza files)
+python3 tools/gen_pzadec.py --check
+(cd vendor/pja/zpaql && python3 test_zpaqlc.py) | tail -1
+"$T/test_pza1" tests/samples/* > "$OUT/pza1.txt" || { cat "$OUT/pza1.txt"; exit 1; }
+VM=
+for f in tests/samples/*.gz tests/samples/*.zlib tests/samples/*.zip; do
+  n=$(basename "$f")
+  a=$("$T/test_pza1" -seg "$f" "$D/$n.pza1")
+  # the interpreter is slow: the small ones (a gzip of two members, a zlib)
+  case $n in text1.gz|two.gz|text.zlib) VM="$VM $D/$n.pza1 $f $a" ;; esac
+done
+python3 tools/pza1_vm.py $VM
 # vendor/ppa's golden streams through the engine as PZA builds it: each
 # recipe's kind and size must be the same on every platform
 "$T/probe_deflate" vendor/ppa/tests/recipes/*.raw | sed 's/, [0-9]* ms$//' > "$OUT/recipes.txt"

@@ -13,6 +13,9 @@ miniz, libdeflate, zopfli, preflate's ideas).
   (PZA builds these objects with the same flags, from `pas/build_c.sh`).
 - `vendor/libdeflate`, `vendor/zopfli`: as PPA vendors them.
 - `tests/recipes`: the recipes' golden vectors.
+- `zpaql/deflate.zl` (PPA's `pas/plugin/zpaql/deflate.zl`): zlib's deflate
+  (kind 0) in zpaqlc's language, which PZA's zpaq-std codec compiles into
+  its ZPAQL decoder (with PJA's zpaqlc, `vendor/pja`).
 
 Not taken: ppadeflctx (what is behind libppa's `ppa_deflate_*`) uses
 ppacodec and so the whole PNG codec; PZA does its own over ppapreflate.
