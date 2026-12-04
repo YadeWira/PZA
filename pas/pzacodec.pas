@@ -19,16 +19,27 @@
     byte     codec version (CODEC_VERSION)
     byte     model of the data: MODEL_NONE, the data as they are;
              MODEL_ZPAQ, one zpaq block of them (pzazpaq: libzpaq's
-             model, zpaq-std's -m4 or -m5)
+             model, zpaq-std's -m4 or -m5); MODEL_ZPAQ_BLOCKS, the data
+             cut into zpaq blocks, each with its own model
     varint   number of segments
     per segment:
       byte   type: SEG_RAW, SEG_DEFLATE
       varint SEG_RAW: its length; SEG_DEFLATE: the length of the bytes it
              holds, the length of the stream (checked on rebuild), the
              length of its recipe, then the recipe
+    with MODEL_ZPAQ_BLOCKS:
+      varint number of blocks (at least 2)
+      per block: varint the data's bytes in it (at least 1), varint the
+             length of its zpaq block
     the data: the raw segments' bytes, one after another, then the
     deflate segments' bytes (what they inflate to), one after another;
-    through the model
+    through the model (with MODEL_ZPAQ_BLOCKS, the zpaq blocks one after
+    another)
+  The encoder cuts data longer than ZPAQ_BLOCK into the fewest blocks of
+  at most ZPAQ_BLOCK bytes, of sizes as even as can be (the first ones a
+  byte longer): a cut that depends on the data's length alone, so that the
+  payload is the same on every machine, whatever its threads. The blocks
+  are coded and decoded at once on CodecThreads threads.
   Varints: 7 bits a byte, low first, at most 9 bytes (63 bits).
   The types 2 to 255 are reserved: a file inside a stream given to a
   sibling (a JPEG to PJA, a PNG to PPA), and other compressions. }
@@ -40,12 +51,17 @@ unit pzacodec;
 
 interface
 
-uses SysUtils, pzadefl, pzazpaq;
+uses SysUtils, pzadefl, pzazpaq, pzapar;
 
 const
   CODEC_VERSION = 1;
   MODEL_NONE = 0;
   MODEL_ZPAQ = 1;
+  MODEL_ZPAQ_BLOCKS = 2;
+  { the most data bytes in a zpaq block: zpaq-std's blocks at -m4 and -m5
+    with a model of 2^24 bytes (b4); a quarter of them costs about 4% (on
+    C sources), and this size about 3% against one block of 32 MiB }
+  ZPAQ_BLOCK = 16 * 1024 * 1024;
   SEG_RAW = 0;
   SEG_DEFLATE = 1;
   { the most bytes one stream may inflate to }
@@ -72,6 +88,14 @@ type
     plain, recipe: TBytes;
   end;
   TCodecSegs = array of TCodecSeg;
+
+var
+  { the threads a file's zpaq blocks are coded on: set before any work
+    (pza's -th), read only after; the payload does not depend on it }
+  CodecThreads: Integer = 1;
+  { the most data bytes in a block the encoder cuts: ZPAQ_BLOCK; only the
+    tests change it (test_format: blocks of a few KiB) }
+  CodecBlock: SizeInt = ZPAQ_BLOCK;
 
 { A file's segments, in order, covering it all (the codecs' common part:
   this one's and zpaq-std's pza1). False when no stream was found. }
@@ -315,15 +339,53 @@ begin
   Result := st.Streams > 0;
 end;
 
+type
+  { a file's data as zpaq blocks: what each thread of ParallelFor does }
+  TBlocks = class
+    level: Integer;
+    data: TBytes;                { Compress: all the blocks' data, one after another }
+    starts, lens: array of SizeInt;
+    blks: array of TBytes;
+    procedure Compress(i: SizeInt);
+    procedure Decompress(i: SizeInt);
+  end;
+
+procedure TBlocks.Compress(i: SizeInt);
+var d: TBytes;
+begin
+  d := Copy(data, starts[i], lens[i]);
+  blks[i] := ZpaqCompress(ZpaqModelHeader(level, d), d);
+end;
+
+{ into blks[i]: a block's data grow as they are decoded, so that a
+  damaged payload cannot claim memory with the lengths it declares }
+procedure TBlocks.Decompress(i: SizeInt);
+var b: TBytes;
+begin
+  b := blks[i];
+  blks[i] := ZpaqDecompress(b, lens[i]);
+  if Length(blks[i]) <> lens[i] then raise EZpaq.Create('damaged: a zpaq block shorter than its declared size');
+end;
+
 function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
   level: Integer): Boolean;
-var segs: TCodecSegs; o, dt: TOut; i: SizeInt; blk: TBytes;
+var segs: TCodecSegs; o, dt: TOut; i, nb, at: SizeInt; blk: TBytes; bs: TBlocks;
 begin
   payload := nil;
   if not CodecSegments(a, segs, st) then Exit(False);
   o := Default(TOut);
+  dt := Default(TOut);
+  for i := 0 to High(segs) do
+    if segs[i].kind = SEG_RAW then dt.Bytes(a, segs[i].pos, segs[i].len);
+  for i := 0 to High(segs) do
+    if segs[i].kind = SEG_DEFLATE then dt.Bytes(segs[i].plain, 0, Length(segs[i].plain));
+  SetLength(dt.b, dt.n);
+  nb := 1;
+  if (level <> 0) and (CodecBlock > 0) then nb := (dt.n + CodecBlock - 1) div CodecBlock;
   o.Byte1(CODEC_VERSION);
-  if level = 0 then o.Byte1(MODEL_NONE) else o.Byte1(MODEL_ZPAQ);
+  if level = 0 then o.Byte1(MODEL_NONE)
+  else if nb <= 1 then o.Byte1(MODEL_ZPAQ)
+  else o.Byte1(MODEL_ZPAQ_BLOCKS);
   o.VarInt(Length(segs));
   for i := 0 to High(segs) do
     with segs[i] do begin
@@ -336,16 +398,32 @@ begin
         o.Bytes(recipe, 0, Length(recipe));
       end;
     end;
-  dt := Default(TOut);
-  for i := 0 to High(segs) do
-    if segs[i].kind = SEG_RAW then dt.Bytes(a, segs[i].pos, segs[i].len);
-  for i := 0 to High(segs) do
-    if segs[i].kind = SEG_DEFLATE then dt.Bytes(segs[i].plain, 0, Length(segs[i].plain));
-  SetLength(dt.b, dt.n);
   if level = 0 then o.Bytes(dt.b, 0, dt.n)
-  else begin
+  else if nb <= 1 then begin
     blk := ZpaqCompress(ZpaqModelHeader(level, dt.b), dt.b);
     o.Bytes(blk, 0, Length(blk));
+  end else begin
+    bs := TBlocks.Create;
+    try
+      bs.level := level; bs.data := dt.b;
+      SetLength(bs.starts, nb); SetLength(bs.lens, nb); SetLength(bs.blks, nb);
+      at := 0;
+      for i := 0 to nb - 1 do begin
+        bs.starts[i] := at;
+        bs.lens[i] := dt.n div nb;
+        if i < dt.n mod nb then Inc(bs.lens[i]);
+        Inc(at, bs.lens[i]);
+      end;
+      ParallelFor(nb, CodecThreads, @bs.Compress);
+      o.VarInt(nb);
+      for i := 0 to nb - 1 do begin
+        o.VarInt(bs.lens[i]);
+        o.VarInt(Length(bs.blks[i]));
+      end;
+      for i := 0 to nb - 1 do o.Bytes(bs.blks[i], 0, Length(bs.blks[i]));
+    finally
+      bs.Free;
+    end;
   end;
   SetLength(o.b, o.n);
   payload := o.b;
@@ -397,7 +475,7 @@ end;
 function CodecDecode(const p: TBytes; cap: QWord): TBytes;
 var r: TIn; nseg, i, rawAt, plainAt, outN, total, rawTotal, plainTotal: SizeInt; model: Byte;
     kinds: array of Byte; lens, slen: array of SizeInt; recipes: array of TBytes;
-    v: QWord; defl: TPzaDefl; plain, stream, d: TBytes;
+    v: QWord; defl: TPzaDefl; plain, stream, d: TBytes; nb, at, sumBlk: SizeInt; bs: TBlocks; blkLen: array of SizeInt;
   { a length of the data: at most what the model can give (its own bound
     is checked again by the decoder), and with MODEL_NONE what is left }
   function DataLen(limit: QWord): SizeInt;
@@ -414,7 +492,7 @@ begin
   if v > CODEC_VERSION then raise ECodec.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
   if v <> CODEC_VERSION then Damaged('codec version');
   model := r.Byte1;
-  if not (model in [MODEL_NONE, MODEL_ZPAQ]) then Damaged('unknown model');
+  if not (model in [MODEL_NONE, MODEL_ZPAQ, MODEL_ZPAQ_BLOCKS]) then Damaged('unknown model');
   v := r.VarInt;
   { every segment takes at least a byte of the payload }
   if v > QWord(Length(p)) then Damaged('too many segments');
@@ -454,11 +532,51 @@ begin
   if model = MODEL_NONE then begin
     d := p;
     rawAt := r.pos;
-  end else begin
+  end else if model = MODEL_ZPAQ then begin
     try
       d := ZpaqDecompress(Copy(p, r.pos, Length(p) - r.pos), rawTotal + plainTotal);
     except
       on e: EZpaq do Damaged(e.Message);
+    end;
+    rawAt := 0;
+  end else begin
+    { the blocks: their data add up to the segments', their lengths to
+      what is left of the payload }
+    v := r.VarInt;
+    if (v < 2) or (v > QWord(Length(p) - r.pos)) then Damaged('the number of blocks');
+    nb := SizeInt(v);
+    bs := TBlocks.Create;
+    try
+      SetLength(bs.starts, nb); SetLength(bs.lens, nb); SetLength(bs.blks, nb); SetLength(blkLen, nb);
+      at := 0; sumBlk := 0;
+      for i := 0 to nb - 1 do begin
+        v := r.VarInt;
+        if (v = 0) or (v > QWord(rawTotal + plainTotal - at)) then Damaged('a block''s data');
+        bs.starts[i] := at;
+        bs.lens[i] := SizeInt(v);
+        Inc(at, bs.lens[i]);
+        v := r.VarInt;
+        if v > QWord(Length(p) - r.pos - sumBlk) then Damaged('a block''s length');
+        blkLen[i] := SizeInt(v);
+        Inc(sumBlk, blkLen[i]);
+      end;
+      if (at <> rawTotal + plainTotal) or (sumBlk <> Length(p) - r.pos) then Damaged('the blocks'' lengths');
+      for i := 0 to nb - 1 do begin
+        bs.blks[i] := Copy(p, r.pos, blkLen[i]);
+        Inc(r.pos, blkLen[i]);
+      end;
+      try
+        ParallelFor(nb, CodecThreads, @bs.Decompress);
+      except
+        on e: EZpaq do Damaged(e.Message);
+      end;
+      SetLength(d, at);
+      for i := 0 to nb - 1 do begin
+        Move(bs.blks[i][0], d[bs.starts[i]], bs.lens[i]);
+        bs.blks[i] := nil;
+      end;
+    finally
+      bs.Free;
     end;
     rawAt := 0;
   end;

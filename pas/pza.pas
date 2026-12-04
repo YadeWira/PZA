@@ -25,7 +25,7 @@ program pza;
 uses
   {$ifdef UNIX} cthreads, BaseUnix, {$endif}
   {$ifdef MSWINDOWS} Windows, {$endif}
-  SysUtils, Classes, pzablake3, pzaformat, pzapack, pzafs, pzathread, pzalimits,
+  SysUtils, Classes, pzablake3, pzacodec, pzaformat, pzapack, pzafs, pzathread, pzalimits,
   { the commands for reporting and checking (doc/CLI.md); each format's
     info provider registers itself, the .pza's first (a stored .pza holds
     the file as it is) }
@@ -220,8 +220,9 @@ begin
   Writeln('  -o PATH              output name (one input), or directory (ends in / or exists)');
   Writeln('  --output-dir=DIR     output directory');
   Writeln('  -f, --force          replace an existing output (only with something that verified)');
-  Writeln('  -th N, --threads=N   files worked on at once (default: the processors, up to 8);');
-  Writeln('                       a file is coded on one thread');
+  Writeln('  -th N, --threads=N   threads (default: the processors, up to 8): files worked on');
+  Writeln('                       at once, and a file''s 16 MiB blocks when there are fewer');
+  Writeln('                       files than threads (the output is the same with any N)');
   Writeln('  --max-output=SIZE    x, t: refuse a declared original above SIZE (256M; 0 = no limit)');
   Writeln('  --keep-corrupt       x: keep output that does not verify as NAME.corrupt');
   Writeln('  --fast               a: zpaq -m4''s model instead of -m5''s: about 3 times as');
@@ -411,7 +412,7 @@ begin
   if (command = cmReport) and (outDir <> '') then UsageError('report: -o names the report');
   if (command = cmReport) and (inputs.Count > 1) then UsageError('report takes one file');
   if (command = cmSelftest) and (inputs.Count > 0) then UsageError('selftest takes no files: its samples are inside');
-  if (command = cmSelftest) and thGiven then UsageError('selftest takes no -th: PZA codes a file on one thread');
+  if (command = cmSelftest) and thGiven then UsageError('selftest takes no -th: its samples are coded on one thread');
 end;
 
 function ReadWhole(const f: string; out data: TBytes): Boolean;
@@ -1005,8 +1006,9 @@ begin
 end;
 
 { The -th threads are workers, each taking the next file until none is
-  left: a file is coded on one thread, so -th parallelises across files
-  only. The largest go first (ScheduleJobs). Threads change no output. }
+  left; with fewer files than threads, the rest code each file's zpaq
+  blocks (pzacodec.CodecThreads). The largest go first (ScheduleJobs).
+  Threads change no output. }
 procedure Work;
 var k: LongInt;
 begin
@@ -1196,6 +1198,10 @@ begin
   { one file a worker at a time }
   workers := threads;
   if workers > inputs.Count then workers := inputs.Count;
+  { the threads no file takes code a file's blocks (pzacodec): the same
+    payload with any number }
+  if workers >= 1 then CodecThreads := threads div workers;
+  if CodecThreads < 1 then CodecThreads := 1;
   nextJob := 0; nextPrint := 0;
   ScheduleJobs(workers);
   InitCriticalSection(printLock);

@@ -12,7 +12,6 @@ cd "$HERE"
 OUT=$HERE/build/ci
 T=$OUT/tests
 "$T/test_blake3" pas/tests/kat.txt | tail -1
-"$T/test_format" | tail -1
 # the model against libzpaq: each block the same bytes as libzpaq's
 "$T/test_zpaq" golden tests/zpaq/golden.txt tests/samples
 PZA=$OUT/pza pas/tests/cli.sh | tail -1
@@ -27,6 +26,9 @@ for f in tests/samples/*; do
   cmp -s "$f" "$D/x/$n" || { echo "FAIL: $n does not come back"; exit 1; }
 done
 echo "every sample back"
+# a file's data in several zpaq blocks (MODEL_ZPAQ_BLOCKS, blocks of a
+# third of mixed.zip): the same payload on 1 and 3 threads, hashed
+"$T/test_format" tests/samples/mixed.zip "$D/mixed.zip.blocks" | tail -1
 # zpaq-std's codec pza1: its ZPAQL up to date with its sources (and the
 # compiler's own tests), every sample through its stream and back, and its
 # PCOMP in zpaqlvm on the samples, one block of segments (its streams are

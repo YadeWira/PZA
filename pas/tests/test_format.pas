@@ -4,7 +4,7 @@ program test_format;
 
 {$I pza.inc}
 
-uses SysUtils, pzablake3, pzaformat, pzapack, pzalimits;
+uses {$ifdef UNIX} cthreads, {$endif} Classes, SysUtils, pzablake3, pzacodec, pzazpaq, pzaformat, pzapack, pzalimits;
 
 var failures: Integer = 0;
 
@@ -69,7 +69,93 @@ begin
   Check(Unpack(Copy(c, 0, 10), 1 shl 20, back, h).err = ukFormat, 'shorter than a header');
 end;
 
+function ReadFile(const f: string): TBytes;
+var s: TFileStream;
 begin
+  s := TFileStream.Create(f, fmOpenRead or fmShareDenyNone);
+  try
+    SetLength(Result, s.Size);
+    if s.Size > 0 then s.ReadBuffer(Result[0], s.Size);
+  finally
+    s.Free;
+  end;
+end;
+
+procedure WriteFile(const f: string; const b: TBytes);
+var s: TFileStream;
+begin
+  s := TFileStream.Create(f, fmCreate);
+  try
+    if Length(b) > 0 then s.WriteBuffer(b[0], Length(b));
+  finally
+    s.Free;
+  end;
+end;
+
+{ A file's data cut into 3 blocks (MODEL_ZPAQ_BLOCKS): the same payload
+  on 1 and 3 threads, back on 1 to 4, damage refused. outName: where the
+  payload goes (CI hashes it). }
+procedure Blocks(const f, outName: string);
+var a, p1, p3, back, d: TBytes; st: TCodecStats; i, k, tab: SizeInt; ok: Boolean;
+begin
+  a := ReadFile(f);
+  { a third of the file: its data are a little more (the streams' bytes) }
+  CodecBlock := Length(a) div 3 + 1;
+  CodecThreads := 1;
+  Check(CodecEncode(a, p1, st, ZLEVEL_FAST), 'blocks: encode');
+  CodecThreads := 3;
+  Check(CodecEncode(a, p3, st, ZLEVEL_FAST), 'blocks: encode on 3 threads');
+  Check(Same(p1, p3), 'blocks: the same payload on 1 and 3 threads');
+  Check((Length(p1) > 1) and (p1[1] = MODEL_ZPAQ_BLOCKS), 'blocks: the model is MODEL_ZPAQ_BLOCKS');
+  for i := 1 to 4 do begin
+    CodecThreads := i;
+    back := CodecDecode(p1, Length(a));
+    Check(Same(back, a), 'blocks: back on ' + IntToStr(i) + ' thread(s)');
+  end;
+  { damage: ECodec or other bytes, never a crash. The block table is
+    just before the blocks: the first block starts with 'zPQ' }
+  CodecThreads := 3;
+  tab := 2;
+  while (tab + 2 < Length(p1)) and not ((p1[tab] = Ord('z')) and (p1[tab + 1] = Ord('P')) and (p1[tab + 2] = Ord('Q'))) do
+    Inc(tab);
+  Check(tab + 2 < Length(p1), 'blocks: the first block found');
+  { cut short: in the table, in each block, one byte short }
+  for k := 0 to 5 do begin
+    case k of
+      0: i := tab - 3;
+      1: i := tab - 1;
+      2: i := tab + 10;
+      3: i := tab + (Length(p1) - tab) div 2;
+      4: i := Length(p1) - 5;
+    else i := Length(p1) - 1;
+    end;
+    d := Copy(p1, 0, i);
+    ok := False;
+    try CodecDecode(d, Length(a)); except on ECodec do ok := True; end;
+    Check(ok, 'blocks: cut at ' + IntToStr(i) + ' refused');
+  end;
+  { each byte of the table (and the 8 before it) flipped }
+  for i := tab - 16 to tab - 1 do begin
+    if i < 2 then Continue;
+    for k := 0 to 1 do begin
+      d := Copy(p1);
+      if k = 0 then d[i] := d[i] xor $01 else d[i] := d[i] xor $80;
+      ok := False;
+      try
+        back := CodecDecode(d, Length(a));
+      except
+        on ECodec do ok := True;
+      end;
+      Check(ok or not Same(back, a), 'blocks: byte ' + IntToStr(i) + ' flipped, nothing said');
+    end;
+  end;
+  CodecBlock := ZPAQ_BLOCK;
+  CodecThreads := 1;
+  if outName <> '' then WriteFile(outName, p1);
+end;
+
+begin
+  if ParamCount >= 1 then Blocks(ParamStr(1), ParamStr(2));
   RoundTrip(nil, 'empty');
   RoundTrip(Bytes(1, 1), 'one byte');
   RoundTrip(Bytes(65537, 2), '64 KiB + 1');
