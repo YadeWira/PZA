@@ -228,7 +228,9 @@ begin
   Writeln('  --fast               a: zpaq -m4''s model instead of -m5''s: about 3 times as');
   Writeln('                       fast, a few percent larger (x reads both)');
   Writeln('  --best               a: -m5''s model in blocks of 64 MiB, not 16: about 3%');
-  Writeln('                       smaller for files of more than 16 MiB, on fewer threads');
+  Writeln('                       smaller for files of more than 16 MiB, on fewer threads;');
+  Writeln('                       and every deflate stream searched (old PKZIP zips: about');
+  Writeln('                       0.1% smaller, 2 to 3 times slower)');
   Writeln('  --no-verify          a: do not decompress the stream to check it before writing:');
   Writeln('                       faster, but a codec bug would only show when extracting');
   Writeln('                       (the hash catches it then)');

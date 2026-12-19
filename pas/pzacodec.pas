@@ -101,8 +101,9 @@ var
   CodecBlock: SizeInt = ZPAQ_BLOCK;
 
 { A file's segments, in order, covering it all (the codecs' common part:
-  this one's and zpaq-std's pza1). False when no stream was found. }
-function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats): Boolean;
+  this one's and zpaq-std's pza1). False when no stream was found. best
+  (pza a --best): every stream searched, no kind-3 hint (pzadefl). }
+function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats; best: Boolean = False): Boolean;
 
 { The payload for a file: its streams as recipes and their bytes, and
   every other byte as it is, all through the model; a file with no stream
@@ -343,12 +344,13 @@ begin
   Inc(n, count);
 end;
 
-function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats): Boolean;
+function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats; best: Boolean): Boolean;
 var bd: TBuilder;
 begin
   bd := Default(TBuilder);
   bd.a := a;
   bd.defl := TPzaDefl.Create(MAX_PLAIN);
+  bd.defl.corrHint := not best;
   try
     if (Length(a) >= 18) and (a[0] = $1F) and (a[1] = $8B) then ScanGzip(bd, 0)
     else if Sig(a, 0, 3, 4) then ScanZip(bd, 0)
@@ -395,7 +397,7 @@ function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
 var segs: TCodecSegs; o, dt: TOut; i, nb, at, bsize: SizeInt; blk: TBytes; bs: TBlocks;
 begin
   payload := nil;
-  CodecSegments(a, segs, st);
+  CodecSegments(a, segs, st, level = ZLEVEL_BEST);
   if Length(a) = 0 then Exit(False);
   o := Default(TOut);
   dt := Default(TOut);

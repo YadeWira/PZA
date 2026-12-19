@@ -9,8 +9,14 @@
 
   A context is one thread's. It keeps the last stream's recipe and tries it
   first on the next one: an archive's streams are mostly made by one
-  encoder with one setting. The hint changes how long the search takes,
-  never what a recipe gives back. }
+  encoder with one setting. It also keeps the predictor's parameters of the
+  last kind-3 recipe searched for on a stream of code lengths neither
+  zlib's nor libdeflate's (an encoder PPA does not emulate: PKZIP's in a
+  ZIP) and tries them on the next such stream, taking their corrections
+  while they are not many more than the search's (PPA 0.8.0's
+  ppadeflctx, #33 of PPA). The hints change how long the search takes,
+  and which of the recipes that give the stream back is found; never the
+  stream a recipe gives back. }
 unit pzadefl;
 
 {$I pza.inc}
@@ -19,7 +25,7 @@ unit pzadefl;
 
 interface
 
-uses SysUtils, ppadeflate, ppazlib, ppapreflate;
+uses SysUtils, ppadeflate, ppazlib, ppapreflate, ppacorr;
 
 const
   { the highest recipe version this PZA reads: PPA's codec stream version
@@ -44,7 +50,14 @@ type
     maxPlain: SizeInt;
     havePrev: Boolean;
     prev: TDeflRecipe;
-    { streams the hint gave (the tests') }
+    { the last kind-3 recipe's predictor parameters (on a stream of trees
+      of its own), and its corrections' bytes per stream byte; corrHint
+      False (pza a --best): not tried, the search always }
+    corrHint: Boolean;
+    haveCorr: Boolean;
+    corrPrm: TPredParams;
+    corrRate: Double;
+    { streams the hints gave (the tests') }
     hits: SizeInt;
     scratch: TZlibScratch;
     constructor Create(aMaxPlain: SizeInt);
@@ -90,6 +103,76 @@ constructor TPzaDefl.Create(aMaxPlain: SizeInt);
 begin
   inherited Create;
   maxPlain := aMaxPlain;
+  corrHint := True;
+end;
+
+var
+  { a length's and a distance's symbol (ppadeflate's own are not in its
+    interface) }
+  LenSymT: array[3..258] of Word;
+  DistSymT: array[1..32768] of Byte;
+
+procedure InitSyms;
+const
+  LBASE: array[0..28] of Word = (3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+    35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258);
+  DBASE: array[0..29] of Word = (1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+    257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577);
+var s, l, d: Integer;
+begin
+  for s := 0 to 27 do
+    for l := LBASE[s] to LBASE[s + 1] - 1 do LenSymT[l] := 257 + s;
+  LenSymT[258] := 285;
+  for s := 0 to 29 do begin
+    if s = 29 then l := 32768 else l := DBASE[s + 1] - 1;
+    for d := DBASE[s] to l do DistSymT[d] := s;
+  end;
+end;
+
+{ whether dynamic block bi of z has the code lengths and code-length code
+  zlib builds from its symbol counts (PPA 0.8.0's ZlibTreesAre, not in
+  0.7.3's interface) }
+function ZlibTreesAre(const z: TZStream; bi: SizeInt): Boolean;
+var t, L, i: SizeInt; lf: array[0..285] of Integer; df: array[0..29] of Integer;
+  sf: array[0..18] of Integer; pb: TDeflateBlock; cl: array[0..18] of Byte; w: Word;
+  fx: Boolean; h: Integer;
+begin
+  Result := False;
+  if (bi < 0) or (bi > High(z.blocks)) then Exit;
+  with z.blocks[bi] do begin
+    if btype <> btDynamic then Exit;
+    FillChar(lf, SizeOf(lf), 0); FillChar(df, SizeOf(df), 0);
+    lf[256] := 1;
+    for t := firstToken to firstToken + nTokens - 1 do begin
+      L := z.tokLen[t];
+      if L = 0 then begin w := z.tokVal[t]; Inc(lf[w and 255]); end
+      else begin
+        if L = LEN_258_AS_284 then Inc(lf[284]) else Inc(lf[LenSymT[L]]);
+        Inc(df[DistSymT[z.tokVal[t]]]);
+      end;
+    end;
+    pb := Default(TDeflateBlock);
+    ZlibTrees(lf, df, pb, fx);
+    for i := 0 to 285 do if pb.litLen[i] <> litLen[i] then Exit;
+    for i := 0 to 29 do if pb.distLen[i] <> distLen[i] then Exit;
+    FillChar(sf, SizeOf(sf), 0);
+    for i := 0 to High(clenSeq) do begin w := clenSeq[i]; Inc(sf[w and $1F]); end;
+    ZlibBlTree(sf, cl, h);
+    for i := 0 to 18 do if cl[i] <> clen[i] then Exit;
+  end;
+  Result := True;
+end;
+
+{ whether z's first dynamic block has code lengths neither zlib's (nor
+  miniz's, zlib-ng's: the same) nor libdeflate's: an encoder of its own.
+  False with no dynamic block. }
+function OwnTrees(const z: TZStream): Boolean;
+var bi: SizeInt;
+begin
+  for bi := 0 to High(z.blocks) do
+    if z.blocks[bi].btype = btDynamic then
+      Exit(not ZlibTreesAre(z, bi) and not LibdeflateTrees(z, bi));
+  Result := False;
 end;
 
 procedure TPzaDefl.TrimScratch;
@@ -112,7 +195,8 @@ end;
 
 function TPzaDefl.Analyze(const a: TBytes; start, n: SizeInt; framing: TStreamFraming;
   out plain, recipe: TBytes; out consumed: SizeInt): Boolean;
-var s, back, rb: TBytes; z: TZStream; res: TZResult; r: TDeflRecipe; df: TDeflFraming; found: Boolean;
+var s, back, rb, c: TBytes; z: TZStream; res: TZResult; r: TDeflRecipe; df: TDeflFraming;
+    found, own: Boolean;
 begin
   plain := nil; recipe := nil; consumed := 0;
   Result := False;
@@ -140,6 +224,30 @@ begin
     TrimScratch;
     if found then Inc(hits);
   end;
+  { the last kind-3 recipe's parameters, on a stream of trees of its own:
+    their corrections, while not many more than the search's were (the
+    trees keep the hint off zlib's streams, whose search finds a recipe of
+    a few bytes) }
+  own := not found and OwnTrees(z);
+  if own and haveCorr and corrHint then begin
+    r := Default(TDeflRecipe);
+    r.kind := RECIPE_CORR;
+    r.pred := corrPrm;
+    r.raw := z.raw; r.adlerOk := z.adlerOk; r.header := z.header;
+    r.endPad := z.endPad; r.tail := nil;
+    try
+      c := CorrEncode(z, r.pred);
+    except
+      on EOutOfMemory do raise;
+      on Exception do c := nil;
+    end;
+    if (Length(c) > 0) and (Length(c) <= 16 + 2 * corrRate * Length(s)) then begin
+      r.corr := c;
+      found := ppapreflate.Rebuild(z.plain, r, back, 1, @scratch) and Same(back, s);
+      TrimScratch;
+    end;
+    if found then Inc(hits);
+  end;
   if not found then begin
     if FindRecipe(s, z, r, RECIPE_KIND_LAST, 1, ENC_LAST, ZOPFLI_MAX) <> dsOk then begin
       consumed := 0;
@@ -147,9 +255,15 @@ begin
     end;
     { worth trying again: what costs one encode (zlib's parameters, miniz,
       libdeflate) }
-    havePrev := (r.kind = RECIPE_ZLIB) or
-      ((r.kind = RECIPE_ENCODER) and (r.encoder in [ENC_MINIZ, ENC_LIBDEFLATE]));
-    if havePrev then prev := r;
+    if (r.kind = RECIPE_ZLIB) or
+      ((r.kind = RECIPE_ENCODER) and (r.encoder in [ENC_MINIZ, ENC_LIBDEFLATE])) then begin
+      havePrev := True;
+      prev := r;
+    end else if (r.kind = RECIPE_CORR) and own then begin
+      haveCorr := True;
+      corrPrm := r.pred;
+      corrRate := Length(r.corr) / Length(s);
+    end;
   end;
   rb := RecipeBytes(r);
   SetLength(recipe, Length(rb) + 1);
@@ -213,4 +327,6 @@ begin
   if not Result then stream := nil;
 end;
 
+initialization
+  InitSyms;
 end.
