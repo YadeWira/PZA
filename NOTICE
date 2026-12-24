@@ -21,8 +21,8 @@ vendor/ppa is a faithful copy (not renamed) of PPA's deflate engine
 (https://github.com/YadeWira/PPA, tag and files in vendor/ppa/VENDOR.md),
 by the same author under the same MIT license. It carries zlib's deflate
 choices (Jean-loup Gailly and Mark Adler, the zlib license), miniz (Rich
-Geldreich, MIT), libdeflate (Eric Biggers, MIT) and zopfli (Google, Apache
-2.0); their notices are in vendor/ppa/NOTICE.
+Geldreich, MIT), libdeflate (Eric Biggers, MIT), zlib-ng (its
+contributors, the zlib license) and zopfli (Google, Apache 2.0); their notices are in vendor/ppa/NOTICE.
 vendor/ppa/zpaql/deflate.zl is PPA's port of the same zlib 1.3 choices
 (ppazlib.pas) to zpaqlc's language, for the zpaq-std codec's decoder.
 

@@ -43,6 +43,12 @@ expect 0 "a of a file with no stream" "$PZA" a p.txt
 [ "$(wc -c < p.txt.pza)" -lt "$(wc -c < p.txt)" ] && ok "a file with no stream still coded smaller" || fail "no-stream file not coded"
 expect 0 "its x"                     "$PZA" x p.txt.pza -o p2.txt
 cmp -s p.txt p2.txt && ok "it comes back" || fail "no-stream file differs"
+# zlib-ng's stream (PPA's golden one): a recipe of version 7, a few bytes
+cp "$HERE/vendor/ppa/tests/recipes/mixed-zngk2-L5-pyone.zlib" zng.zlib
+"$PZA" info --json zng.zlib | grep -q '"streams":1,' && ok "zlib-ng's stream taken" || fail "zlib-ng's stream"
+expect 0 "its a"                     "$PZA" a zng.zlib
+expect 0 "its x"                     "$PZA" x zng.zlib.pza -o zng2.zlib
+cmp -s zng.zlib zng2.zlib && ok "it comes back" || fail "zng.zlib differs"
 # a first local header whose sizes do not fit (as Krita writes): the
 # scan goes on, and the zip's 4 streams are taken all the same
 python3 -c 'import struct,sys; a=bytearray(open("b.zip","rb").read()); a[18:22]=struct.pack("<I",0x7fffffff); open("bad.zip","wb").write(a)'

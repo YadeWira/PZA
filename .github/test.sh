@@ -35,6 +35,13 @@ for f in tests/samples/*; do
   cmp -s "$f" "$D/x/$n" || { echo "FAIL: $n does not come back"; exit 1; }
 done
 echo "every sample back"
+# streams of zlib-ng (PPA's golden ones), their .pza hashed too
+for f in vendor/ppa/tests/recipes/*-zngk2-*.zlib; do
+  n=$(basename "$f")
+  "$OUT/pza" a -q --no-sync "$f" -o "$D/$n.pza"
+  "$OUT/pza" x -q --no-sync "$D/$n.pza" -o "$D/x/$n"
+  cmp -s "$f" "$D/x/$n" || { echo "FAIL: $n does not come back"; exit 1; }
+done
 # a file's data in several zpaq blocks (MODEL_ZPAQ_BLOCKS, blocks of a
 # third of mixed.zip): the same payload on 1 and 3 threads, hashed
 last "$T/test_format" tests/samples/mixed.zip "$D/mixed.zip.blocks"

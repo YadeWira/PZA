@@ -53,7 +53,7 @@ comes back byte for byte, and nothing is written unless it verified.
   CRC (`.gz`, `.tgz`, `.svgz`, `.pack.gz`...).
 - **zlib**: a stream at the start of a file (a bare `.zlib`, a git object).
 - **Who wrote the stream**: zlib at any setting, and its flushes along
-  the stream; miniz, libdeflate, zopfli (up to 64 KiB); other encoders
+  the stream; miniz, libdeflate, zlib-ng, zopfli (up to 64 KiB); other encoders
   (7-Zip, Info-ZIP, PKZIP, .NET...) through a predictor and its
   corrections. Each stream is rebuilt bit for bit before it is taken.
 
@@ -197,7 +197,7 @@ sh .github/test.sh         # every test, as CI runs them
 ## License
 
 MIT, see `LICENSE`. The deflate engine is PPA's (vendor/ppa), with zlib's,
-miniz's, libdeflate's and zopfli's choices; the model is a port of
+miniz's, libdeflate's, zlib-ng's and zopfli's choices; the model is a port of
 libzpaq's (public domain). See `NOTICE` for these and other credits.
 
 [ciBadge]: https://github.com/YadeWira/PZA/actions/workflows/ci.yml/badge.svg "Continuous Integration"
