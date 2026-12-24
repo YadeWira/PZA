@@ -11,14 +11,20 @@ cd "$HERE"
 ./build.sh build/ci
 OUT=$HERE/build/ci
 T=$OUT/tests
-"$T/test_blake3" pas/tests/kat.txt | tail -1
+# a command's last line, or all it said and the end when it fails (a pipe
+# to tail would give tail's exit code, and a failed check would pass)
+last() {
+  if "$@" > "$OUT/last.txt" 2>&1; then tail -1 "$OUT/last.txt"
+  else cat "$OUT/last.txt"; echo "FAIL: $*"; exit 1; fi
+}
+last "$T/test_blake3" pas/tests/kat.txt
 # the model against libzpaq: each block the same bytes as libzpaq's, with
 # the written-out predictor (pzazpaqspec.inc) and with the generic one
 "$T/test_zpaq" golden tests/zpaq/golden.txt tests/samples
 # the written-out predictor up to date with its generator
 python3 tools/gen_zpaqspec.py --check
-PZA=$OUT/pza pas/tests/cli.sh | tail -1
-"$OUT/pza" selftest | tail -1
+last env PZA="$OUT/pza" pas/tests/cli.sh
+last "$OUT/pza" selftest
 # the round trip of every sample, and the .pza of each, hashed
 D=$OUT/pzas
 rm -rf "$D"; mkdir -p "$D/x"
@@ -31,13 +37,13 @@ done
 echo "every sample back"
 # a file's data in several zpaq blocks (MODEL_ZPAQ_BLOCKS, blocks of a
 # third of mixed.zip): the same payload on 1 and 3 threads, hashed
-"$T/test_format" tests/samples/mixed.zip "$D/mixed.zip.blocks" | tail -1
+last "$T/test_format" tests/samples/mixed.zip "$D/mixed.zip.blocks"
 # zpaq-std's codec pza1: its ZPAQL up to date with its sources (and the
 # compiler's own tests), every sample through its stream and back, and its
 # PCOMP in zpaqlvm on the samples, one block of segments (its streams are
 # hashed with the .pza files)
 python3 tools/gen_pzadec.py --check
-(cd vendor/pja/zpaql && python3 test_zpaqlc.py) | tail -1
+(cd vendor/pja/zpaql && last python3 test_zpaqlc.py)
 "$T/test_pza1" tests/samples/* > "$OUT/pza1.txt" || { cat "$OUT/pza1.txt"; exit 1; }
 VM=
 for f in tests/samples/*.gz tests/samples/*.zlib tests/samples/*.zip; do
@@ -49,8 +55,9 @@ done
 python3 tools/pza1_vm.py $VM
 # vendor/ppa's golden streams through the engine as PZA builds it: each
 # recipe's kind and size must be the same on every platform
-"$T/probe_deflate" vendor/ppa/tests/recipes/*.raw | sed 's/, [0-9]* ms$//' > "$OUT/recipes.txt"
-"$T/probe_deflate" -z vendor/ppa/tests/recipes/*.zlib | sed 's/, [0-9]* ms$//' >> "$OUT/recipes.txt"
+"$T/probe_deflate" vendor/ppa/tests/recipes/*.raw > "$OUT/probe.txt"
+"$T/probe_deflate" -z vendor/ppa/tests/recipes/*.zlib >> "$OUT/probe.txt"
+sed 's/, [0-9]* ms$//' "$OUT/probe.txt" > "$OUT/recipes.txt"
 if grep -v ': kind ' "$OUT/recipes.txt"; then echo "FAIL: a golden stream not rebuilt"; exit 1; fi
 echo "golden streams: $(wc -l < "$OUT/recipes.txt") rebuilt"
 python3 -c '

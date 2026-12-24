@@ -66,5 +66,32 @@ touch .pza-tmp-99999-1
 python3 -c 'import os,time; t=time.time()-7200; os.utime(".pza-tmp-99999-1",(t,t))'
 expect 0 "--clean-temps"           "$PZA" a -f --clean-temps a.gz
 [ ! -e .pza-tmp-99999-1 ] && ok "old temporary deleted" || fail "temporary left"
+# an input is never written over, -f or not, by its name or by another
+mkdir own; cp b.zip own/in.zip; cp b.zip.pza own/in.pza
+kept() { grep -q "$1" err.txt && cmp -s b.zip own/in.zip && cmp -s b.zip.pza own/in.pza && ok "refused, and the input kept" || { cat err.txt; fail "input changed or another message"; }; }
+own() { expect 1 "$@"; kept 'is the input itself'; }
+own "a -f over its input"          "$PZA" a -f own/in.zip -o own/in.zip
+own "a over its input"             "$PZA" a own/in.zip -o own/../own/in.zip
+own "a -n -f over its input"       "$PZA" a -n -f own/in.zip -o own/in.zip
+own "x -f over its input"          "$PZA" x -f own/in.pza -o own/in.pza
+expect 1 "report over its input"   "$PZA" report own/in.zip -o own/in.zip
+kept 'own/in.zip'
+ln own/in.zip own/hard.zip
+own "a -f over a hard link of it"  "$PZA" a -f own/in.zip -o own/hard.zip
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) ;;
+  *)
+    ln -s in.zip own/soft.zip; ln -s own alias
+    own "a -f over a symbolic link of it" "$PZA" a -f own/in.zip -o own/soft.zip
+    own "a -f from a link over the file"  "$PZA" a -f own/soft.zip -o own/in.zip
+    own "x -f through a linked directory" "$PZA" x -f own/in.pza -o alias/in.pza
+    # another job's input, through the linked directory
+    cp b.zip own/two; cp b.zip.pza own/two.pza
+    expect 1 "a -f over another input" "$PZA" a -f own/two own/two.pza --output-dir=alias
+    kept 'also an input of this run'
+    cmp -s b.zip.pza own/two.pza && ok "the other input kept" || fail "the other input changed" ;;
+esac
+expect 0 "a -f still replaces an output" "$PZA" a -f own/in.zip -o own/out.pza
+expect 0 "a -f replaces it again"  "$PZA" a -f own/in.zip -o own/out.pza
 expect 0 "--version"               "$PZA" --version
 echo "$n checks passed"

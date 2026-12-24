@@ -1,0 +1,51 @@
+# macOS (Apple silicon), supported in theory only: GitHub's macOS runners are
+# too busy to count on, so CI does not wait for them. This workflow is run by
+# hand: it runs .github/test.sh there and checks that the samples' .pza are
+# the bytes Linux writes.
+name: macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Free Pascal
+        run: sudo apt-get update && sudo apt-get install -y fpc
+      - name: Test
+        run: sh .github/test.sh
+      # the C part must build with clang too (a release may build it so)
+      - name: The C part with clang
+        run: sudo apt-get install -y clang && CC=clang sh pas/build_c.sh build/clang-c
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hash-linux-x64
+          path: hash.txt
+
+  macos-arm64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Free Pascal
+        run: brew install fpc
+      - name: Test
+        run: sh .github/test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hash-macos-arm64
+          path: hash.txt
+
+  determinism:
+    needs: [linux-x64, macos-arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hash-*
+      - name: Compare the streams' hashes
+        run: cmp hash-linux-x64/hash.txt hash-macos-arm64/hash.txt

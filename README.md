@@ -38,6 +38,11 @@ comes back byte for byte, and nothing is written unless it verified.
 | [POA](https://github.com/YadeWira/POA) | Ogg (Vorbis, Opus, FLAC, Speex, Theora) | (new) |
 | [PDA](https://github.com/YadeWira/PDA) | documents (PDF, Office, OpenDocument, EPUB, CHM, ...) | (new) |
 | **PZA** | deflate streams: zip, gzip, zlib | packZIP |
+| [PEA](https://github.com/YadeWira/PEA) | executables (PE, ELF, Mach-O), UPX-packed or not | (new) |
+
+| Cousin | What it does | Why a cousin |
+|---|---|---|
+| [PLZO](https://github.com/YadeWira/plzo) | LZO: a compressor (LZO1X) and a recompressor of LZO streams (lzop, kernels and initramfs, squashfs, ...) | a clean-room LZO, byte for byte with LZO 2.10; not a pack* successor |
 
 ## What it handles
 
@@ -59,9 +64,10 @@ is ([details][wHandles]).
 ## Install
 
 PZA has no release yet: build it from source ([Building](#building)); it
-runs on Linux (x86-64, x86, arm64), macOS (Apple silicon) and Windows (x64
-and x86), all tested by CI, and a `.pza` made on one opens on any other
-([installing][wInstall], [platforms][wPlat]).
+runs on Linux (x86-64, x86, arm64) and Windows (x64 and x86), all tested by
+CI, and a `.pza` made on one opens on any other ([installing][wInstall],
+[platforms][wPlat]). macOS (Apple silicon) support is theoretical: not
+tested on a Mac, and CI does not wait for it.
 
 ```sh
 pza a *.zip *.gz --output-dir=packed   # compress many

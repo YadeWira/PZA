@@ -219,7 +219,8 @@ begin
   Writeln;
   Writeln('  -o PATH              output name (one input), or directory (ends in / or exists)');
   Writeln('  --output-dir=DIR     output directory');
-  Writeln('  -f, --force          replace an existing output (only with something that verified)');
+  Writeln('  -f, --force          replace an existing output (only with something that verified;');
+  Writeln('                       never an input)');
   Writeln('  -th N, --threads=N   threads (default: the processors, up to 8): files worked on');
   Writeln('                       at once, and a file''s 16 MiB blocks when there are fewer');
   Writeln('                       files than threads (the output is the same with any N)');
@@ -497,6 +498,8 @@ var
   { every output this run has taken, and every input, by PathKey; Objects
     is the job's index }
   outKeys, inKeys: TStringList;
+  { every input again, by FileId }
+  inIds: TStringList;
   claimLock: TRTLCriticalSection;
 
 { The same file for the same text: absolute, without . and .., and on
@@ -506,6 +509,34 @@ begin
   Result := ExpandFileName(p);
   {$ifdef MSWINDOWS} Result := UTF8Encode(WideLowerCase(UTF8Decode(Result))); {$endif}
 end;
+
+{ What the file system calls the file under p, links followed: the same for
+  every route to it (a link, hard or symbolic, of it or of a directory on
+  the way; on Windows also a junction and a short 8.3 name). '' when there
+  is none, or the file system gives it no number. }
+function FileId(const p: string): string;
+{$ifdef UNIX}
+var st: Stat;
+begin
+  st := Default(Stat);
+  if fpStat(p, st) <> 0 then Exit('');
+  Result := IntToStr(st.st_dev) + ':' + IntToStr(st.st_ino);
+end;
+{$else}
+var h: THandle; fi: TByHandleFileInformation; got: Boolean;
+begin
+  Result := '';
+  h := CreateFileW(PWideChar(UTF8Decode(p)), 0, FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+    nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
+  if h = INVALID_HANDLE_VALUE then Exit;
+  fi := Default(TByHandleFileInformation);
+  got := GetFileInformationByHandle(h, fi);
+  CloseHandle(h);
+  { some network file systems number every file 0 }
+  if got and ((fi.nFileIndexHigh <> 0) or (fi.nFileIndexLow <> 0)) then
+    Result := IntToHex(fi.dwVolumeSerialNumber, 8) + ':' + IntToHex(fi.nFileIndexHigh, 8) + IntToHex(fi.nFileIndexLow, 8);
+end;
+{$endif}
 
 function NewKeyList: TStringList;
 begin
@@ -520,9 +551,27 @@ end;
   inputs with the same output (the same name from two
   folders with --output-dir) both said they were written, and only the last
   one was there; one could also replace another job's input before it was
-  read. False, and the job failed, if the path is another job's. }
+  read. False, and the job failed, if the path is another job's, or is an
+  input, the job's own included, under any name: -f or not, an input is
+  never written over. }
 function Claim(const path: string): Boolean;
 var key: string; i, j, k: Integer;
+
+  { fails the job if key is in one of the inputs' lists }
+  function IsInput(list: TStringList; const key: string): Boolean;
+  var i: Integer; own: Boolean;
+  begin
+    Result := (key <> '') and list.Find(key, i);
+    if not Result then Exit;
+    while (i > 0) and (list[i - 1] = key) do Dec(i);
+    own := False;
+    while (i < list.Count) and (list[i] = key) do begin
+      if PtrInt(list.Objects[i]) = k then own := True;
+      Inc(i);
+    end;
+    if own then Fail(path + ': is the input itself') else Fail(path + ': also an input of this run');
+  end;
+
 begin
   key := PathKey(path); k := CurJob^.index;
   Result := False;
@@ -533,13 +582,7 @@ begin
       if j <> k then begin Fail(path + ': also the output of ' + jobs[j].name + ' in this run'); Exit; end;
       Exit(True);
     end;
-    if inKeys.Find(key, i) then begin
-      while (i > 0) and (inKeys[i - 1] = key) do Dec(i);
-      while (i < inKeys.Count) and (inKeys[i] = key) do begin
-        if PtrInt(inKeys.Objects[i]) <> k then begin Fail(path + ': also an input of this run'); Exit; end;
-        Inc(i);
-      end;
-    end;
+    if IsInput(inKeys, key) or IsInput(inIds, FileId(path)) then Exit;
     outKeys.AddObject(key, TObject(PtrInt(k)));
     Result := True;
   finally
@@ -1185,12 +1228,14 @@ begin
   jobs := nil;
   SetLength(jobs, inputs.Count);
   InitCriticalSection(claimLock);
-  outKeys := NewKeyList; inKeys := NewKeyList;
+  outKeys := NewKeyList; inKeys := NewKeyList; inIds := NewKeyList;
   for i := 0 to inputs.Count - 1 do begin
     jobs[i] := Default(TFileJob);
     jobs[i].name := inputs[i];
     jobs[i].index := i;
     inKeys.AddObject(PathKey(inputs[i]), TObject(PtrInt(i)));
+    path := FileId(inputs[i]);
+    if path <> '' then inIds.AddObject(path, TObject(PtrInt(i)));
   end;
   { the outputs of a and x follow from the names alone (a .pza keeps no
     name): taken here, in the order of the inputs, so it is always the later
