@@ -1,7 +1,7 @@
 # PZA as a zpaq-std plugin: codec `pza1`
 
-`pas/plugin/build.sh <out dir>` builds `pza.so` (and, on Linux with the
-MinGW-w64 cross compilers, `pza.dll` and `pza32.dll`). zpaq-std (2.19.0 or
+`pas/plugin/build.sh <out dir>` builds `pza.so` (on Windows, or with `FPC`
+and `CC` set to cross compilers, `pza.dll` or `pza32.dll`). zpaq-std (2.19.0 or
 later) loads it from `codecs/` next to its binary:
 
     zpaq-std a archive.zpaq files... -sae:pza:pza1     (or -sat: a test archive)

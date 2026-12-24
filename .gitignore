@@ -7,6 +7,7 @@ __pycache__/
 credenciales.md
 handoff.md
 *.pza
+!tests/compat/*/*.pza
 hash.txt
 # working notes in Spanish (the repo is in English)
 doc/PLAN.md

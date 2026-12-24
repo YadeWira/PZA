@@ -35,6 +35,9 @@ for f in tests/samples/*; do
   cmp -s "$f" "$D/x/$n" || { echo "FAIL: $n does not come back"; exit 1; }
 done
 echo "every sample back"
+# what earlier builds wrote keeps opening (doc/STABILITY.md): each file
+# verified against the size and BLAKE3 it carries
+last "$OUT/pza" t tests/compat/*/*.pza
 # streams of zlib-ng (PPA's golden ones), their .pza hashed too
 for f in vendor/ppa/tests/recipes/*-zngk2-*.zlib; do
   n=$(basename "$f")
@@ -60,6 +63,9 @@ for f in tests/samples/*.gz tests/samples/*.zlib tests/samples/*.zip; do
   case $n in text1.gz|two.gz|text.zlib) VM="$VM $D/$n.pza1 $f $a" ;; esac
 done
 python3 tools/pza1_vm.py $VM
+# zpaq-std's plugin builds
+P=$(sh pas/plugin/build.sh "$OUT/plugin") || { echo "$P"; echo "FAIL: the zpaq-std plugin did not build"; exit 1; }
+echo "plugin: $(basename "$P")"
 # vendor/ppa's golden streams through the engine as PZA builds it: each
 # recipe's kind and size must be the same on every platform
 "$T/probe_deflate" vendor/ppa/tests/recipes/*.raw > "$OUT/probe.txt"

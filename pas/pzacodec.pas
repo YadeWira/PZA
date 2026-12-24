@@ -522,7 +522,7 @@ begin
   if v > CODEC_VERSION then raise ECodec.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
   if v <> CODEC_VERSION then Damaged('codec version');
   model := r.Byte1;
-  if not (model in [MODEL_NONE, MODEL_ZPAQ, MODEL_ZPAQ_BLOCKS]) then Damaged('unknown model');
+  if not (model in [MODEL_NONE, MODEL_ZPAQ, MODEL_ZPAQ_BLOCKS]) then raise ECodec.Create('a model of a later PZA (' + IntToStr(model) + ')');
   v := r.VarInt;
   { every segment takes at least a byte of the payload }
   if v > QWord(Length(p)) then Damaged('too many segments');

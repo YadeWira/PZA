@@ -23,7 +23,8 @@ compares it with the input before writing, and extracting checks the size
 and the BLAKE3 hash stored in the `.pza`.
 
 The format may still change until a 0.9.x freezes it, as PJA's did; what a
-release publishes will keep opening in every later one.
+release publishes will keep opening in every later one
+([doc/STABILITY.md](doc/STABILITY.md)).
 
 PZA belongs to a family of recompressors that share that rule: the original
 comes back byte for byte, and nothing is written unless it verified.

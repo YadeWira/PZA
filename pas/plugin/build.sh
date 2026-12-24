@@ -1,40 +1,44 @@
-#!/bin/bash
-# PZA as a zpaq-std plugin (pza_zpaqstd.pas): the .so of this platform
-# (Linux; on macOS a .dylib named pza.so), and on Linux, with the MinGW-w64
-# cross compilers, the 64-bit .dll (fpc -Twin64 -Px86_64,
-# x86_64-w64-mingw32-gcc) and, with FPCW32 (an i386-win32 FreePascal: a
-# script that runs ppc386 -Twin32 with its units) and i686-w64-mingw32-gcc,
-# the 32-bit .dll. As PPA's pas/plugin/build.sh.
-#
-#   pas/plugin/build.sh <out dir>   -> <out dir>/pza.so [pza.dll pza32.dll]
-#
-# zpaq-std looks for codecs/pza.so (or codecs\pza.dll) next to its binary.
-# WIN=0 skips the .dll files; FPCW32= (empty) skips the 32-bit one.
-set -euo pipefail
+#!/bin/sh
+# PZA as a zpaq-std plugin (pza_zpaqstd.pas), codec pza1, as a shared library
+# for one target a call (as POA's pas/plugin/build.sh):
+#   pas/plugin/build.sh <out dir>   -> <out dir>/pza.so, and prints its path
+# FPC and CC choose the target (both for the same one), and FPC may carry its
+# own options (units, -n):
+#   FPC="fpc -Twin64 -Px86_64"      CC=x86_64-w64-mingw32-gcc -> pza.dll
+#   FPC="ppc386 -Twin32 -n -Fu..."  CC=i686-w64-mingw32-gcc   -> pza32.dll
+#   FPC="ppc386 -n -Fu..."          CC="gcc -m32"             -> pza.so (32 bits)
+#   on Windows itself, the same names; on macOS a .dylib's contents in pza.so
+# zpaq-std loads it from the codecs folder next to its binary. PZA_COMMIT
+# (the commit the plugin's card names) is git's when it is not given.
+set -eu
+OUT=${1:?usage: build.sh <out dir>}
+# an absolute path FPC takes: on Windows (Git Bash) /d/a/... is D:/a/...
+apath() {
+  p=$(cd "$1" && pwd)
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) p=$(echo "$p" | sed -E 's|^/([A-Za-z])/|\1:/|') ;; esac
+  echo "$p"
+}
+HERE=$(apath "$(dirname "$0")"); PAS=$(dirname "$HERE"); ROOT=$(dirname "$PAS")
+PPA=$ROOT/vendor/ppa/pas
 FPC=${FPC:-fpc}
-PAS=$(cd "$(dirname "$0")/.." && pwd); OUT=${1:?usage: build.sh <out dir>}
-ROOT=$(cd "$PAS/.." && pwd)
-W32DEF=/mnt/IA_LAB/agentes/pza/fpc-i386/fpcw32
-[ -x "$W32DEF" ] || W32DEF=
-FPCW32=${FPCW32-$W32DEF}
-WIN=${WIN:-1}
-mkdir -p "$OUT"; OUT=$(realpath "$OUT"); B=$OUT/build
-rm -rf "$B"; mkdir -p "$B/lin" "$B/win" "$B/w32"
-SRC=$PAS/plugin/pza_zpaqstd.pas
-UNITS=(-Fu"$PAS" -Fi"$PAS" -Fu"$PAS/plugin" -Fi"$PAS/plugin" -Fu"$ROOT/vendor/ppa/pas" -Fi"$ROOT/vendor/ppa/pas")
-# the commit the plugin's info card names (codecinfoex in zpaq-std)
-export PZA_COMMIT=${PZA_COMMIT:-$(git -C "$ROOT" describe --always --dirty --abbrev=7 2>/dev/null || true)}
-run() { "$@" > "$B/fpc.log" 2>&1 || { cat "$B/fpc.log"; exit 1; }; }
-# -Cg: position-independent code, needed by a shared library (and -fPIC for its C)
-run sh "$PAS/build_c.sh" "$B/lin/c" -fPIC
-run $FPC -O3 -dPZA_FAST -dPPA_FAST -Cg "${UNITS[@]}" -Fo"$B/lin/c" -FU"$B/lin" -o"$B/lin/pza.so" "$SRC"
-cp "$B/lin/pza.so" "$OUT/pza.so"
-if [ "$WIN" = 1 ] && [ "$(uname -s)" = Linux ] && command -v x86_64-w64-mingw32-gcc > /dev/null; then
-  CC=x86_64-w64-mingw32-gcc run sh "$PAS/build_c.sh" "$B/win/c"
-  run $FPC -Twin64 -Px86_64 -O3 -dPZA_FAST -dPPA_FAST "${UNITS[@]}" -Fo"$B/win/c" -FU"$B/win" -o"$OUT/pza.dll" "$SRC"
-  if [ -n "$FPCW32" ]; then
-    CC=i686-w64-mingw32-gcc run sh "$PAS/build_c.sh" "$B/w32/c"
-    run "$FPCW32" -O3 -dPZA_FAST -dPPA_FAST "${UNITS[@]}" -Fo"$B/w32/c" -FU"$B/w32" -o"$OUT/pza32.dll" "$SRC"
-  fi
-fi
-ls -l "$OUT"/pza*
+CC=${CC:-cc}
+# a compiler given by its full path (MSYS2's on Windows) needs its folder on PATH
+case $CC in /*) PATH=$(dirname "$CC"):$PATH; export PATH ;; esac
+PZA_COMMIT=${PZA_COMMIT:-$(git -C "$ROOT" describe --always --dirty --abbrev=7 2> /dev/null || true)}
+export PZA_COMMIT
+rm -rf "$OUT/build"
+mkdir -p "$OUT/build/c" "$OUT/build/u"
+OUT=$(apath "$OUT"); B=$OUT/build
+WIN=; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; esac
+case "$CC $FPC" in *mingw*|*-Twin*) WIN=1 ;; esac
+# -Cg, -fPIC: position-independent code, which a Unix shared library needs
+if [ -n "$WIN" ]; then
+  PIC=; CG=; NAME=pza.dll
+  case "$CC $FPC" in *i686*|*i386*|*ppc386*|*-Twin32*|*-m32*|*mingw32/bin*) NAME=pza32.dll ;; esac
+else PIC=-fPIC; CG=-Cg; NAME=pza.so; fi
+CC="$CC" sh "$PAS/build_c.sh" "$B/c" $PIC
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' $FPC -B -O3 -dPZA_FAST -dPPA_FAST $CG \
+  -Fu"$PAS" -Fi"$PAS" -Fu"$HERE" -Fi"$HERE" -Fu"$PPA" -Fi"$PPA" \
+  -Fo"$B/c" -FU"$B/u" -o"$OUT/$NAME" "$HERE/pza_zpaqstd.pas" > "$B/fpc.log" 2>&1 \
+  || { cat "$B/fpc.log"; exit 1; }
+echo "$OUT/$NAME"
