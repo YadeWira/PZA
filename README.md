@@ -10,7 +10,7 @@ verified before anything is written.
 | Component | Status |
 |---|---|
 | CI | [![CI][ciBadge]][ciLink] |
-| Latest release | not released yet |
+| Latest release | [![Release][relBadge]][relLink] |
 
 ```sh
 pza a site.zip           # -> site.zip.pza, about 60% smaller
@@ -64,11 +64,12 @@ is ([details][wHandles]).
 
 ## Install
 
-PZA has no release yet: build it from source ([Building](#building)); it
-runs on Linux (x86-64, x86, arm64) and Windows (x64 and x86), all tested by
-CI, and a `.pza` made on one opens on any other ([installing][wInstall],
+From the [latest release][relLink]: Linux (x86-64, x86, arm64; glibc 2.34
+or later) or Windows (x64, and x86 on XP and later; checked on Windows 10
+and XP); a `.pza` made on one opens on any other ([installing][wInstall],
 [platforms][wPlat]). macOS (Apple silicon) support is theoretical: not
-tested on a Mac, and CI does not wait for it.
+tested on a Mac, and a release has no files for it. To build it yourself,
+see [Building](#building).
 
 ```sh
 pza a *.zip *.gz --output-dir=packed   # compress many
@@ -153,7 +154,8 @@ IDs `03 7F 8x`), comes after the command, as in the rest of the family
 ([details][wLib]).
 
 **[zpaq-std](https://github.com/YadeWira/zpaq-std)** loads PZA's plugin
-(`pza.so` or `pza.dll` in its `codecs` folder) as the codec `pza1`:
+(`pza.so`, `pza.dll` or `pza32.dll` in its `codecs` folder; each release
+carries it) as the codec `pza1`:
 
 ```sh
 zpaq-std a site.zpaq site/ -sae:pza:pza1 -m5
@@ -203,6 +205,8 @@ libzpaq's (public domain). See `NOTICE` for these and other credits.
 
 [ciBadge]: https://github.com/YadeWira/PZA/actions/workflows/ci.yml/badge.svg "Continuous Integration"
 [ciLink]: https://github.com/YadeWira/PZA/actions/workflows/ci.yml
+[relBadge]: https://img.shields.io/github/v/release/YadeWira/PZA?include_prereleases
+[relLink]: https://github.com/YadeWira/PZA/releases/latest
 [wiki]: https://github.com/YadeWira/PZA/wiki
 [wComp]: https://github.com/YadeWira/PZA/wiki/Benchmarks
 [wSafe]: https://github.com/YadeWira/PZA/wiki/Safety-and-robustness

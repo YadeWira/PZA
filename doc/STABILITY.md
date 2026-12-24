@@ -22,7 +22,8 @@ does not match them is not written under the output's name.
 ## The `.pza` file
 
 Described at the top of `pas/pzaformat.pas` (the header) and
-`pas/pzacodec.pas` (the payload). Four numbers say how to read one:
+`pas/pzacodec.pas` (the payload). Four numbers say how to read one
+(all of today's values are 0.1.0's):
 
 | number | where | values today |
 |---|---|---|
@@ -52,7 +53,7 @@ above 16 MiB.)
 ## zpaq-std's pza1
 
 The zpaq-std plugin's codec `pza1` (`pas/plugin/README.md`) is **frozen
-when the first release publishes it**, already before 0.9.0, as the
+from 0.1.0, the release that published it**, already before 0.9.0, as the
 family's zpaq-std codecs are: its stream (`pas/pzapza1.pas`) and its ZPAQL
 decoder (`pas/plugin/pza1zpaql.inc`) stay byte for byte, because every
 block of a zpaq archive carries the decoder that reads it. A better model,
