@@ -9,7 +9,8 @@ pjaarith, pjastage, pjathread, pjablake3, pjav7; `pja.inc`, `pjacoef.inc`;
 `pjav7c.c pjav7c_loop.h pjasysc.c b3chunks.c`, built by
 `pas/build_imgc.sh`; PJA's `build_c.sh`, for its flags). MIT (`LICENSE`);
 `NOTICE` has the third-party notes. Not taken: the JPEG 2000 models
-(pjaj2km, pjaj2kpx). PJA's streams are fixed since its 0.9.0. Copied as
+(pjaj2km, pjaj2kpx). PJA's streams are fixed since its 0.9.0;
+PZA writes and reads its versions 5 and 7 (no parts). Copied as
 they are; to update, copy the same files from a newer tag.
 
 ## The ZPAQL compiler: `zpaql/`

@@ -29,9 +29,9 @@ then the file and a 30-byte header.
 | `-o PATH` | output name with one input; a directory if it exists or ends in `/` |
 | `--output-dir=DIR` | output directory |
 | `-f`, `--force` | replace an existing output, only with something that verified. Never an input of the run, also under another name (a link): that is refused, and the file fails |
-| `-th N`, `--threads=N` | threads; by default the processors, up to 8. Files are worked on at once, the largest first; when there are fewer files than threads, the rest go to each file's 16 MiB blocks. The `.pza` is the same with any N. Each file's lines come out in the order of the inputs |
+| `-th N`, `--threads=N` | threads; by default the processors, up to 8. Files are worked on at once, the largest first; when there are fewer files than threads, the rest go to each file's 16 MiB blocks and to the images inside. The `.pza` is the same with any N. Each file's lines come out in the order of the inputs |
 | `--fast` | `a`: zpaq `-m4`'s model instead of `-m5`'s: about 3 times as fast, a few percent larger. `x` reads both |
-| `--best` | `a`: `-m5`'s model in blocks of 64 MiB instead of 16 MiB: about 3% smaller for files whose data pass 16 MiB, on fewer threads. And each deflate stream is searched for its recipe: without `--best`, a zip of an encoder PPA does not emulate (PKZIP 2.04g's) tries the last stream's predictor first, 2 to 3 times faster and about 0.1% larger. Otherwise, below 16 MiB, the same `.pza` as without it |
+| `--best` | `a`: `-m5`'s model in blocks of 64 MiB instead of 16 MiB: about 3% smaller for files whose data pass 16 MiB, on fewer threads. And each deflate stream is searched for its recipe: without `--best`, a zip of an encoder PPA does not emulate (PKZIP 2.04g's) tries the last stream's predictor first, 2 to 3 times faster and about 0.1% larger. PNG images inside go through PPA's highest level (its fastest with `--fast`). Otherwise, below 16 MiB, the same `.pza` as without it |
 | `--max-output=SIZE` | `x`, `t`: refuse a declared original above SIZE (`256M` by default, `K`/`M`/`G`, `0` = no limit), before decoding. With any limit, also one whose streams hold more than `a` keeps (below, "Memory") |
 | `--keep-corrupt` | `x`: an output that does not verify stays as `NAME.corrupt` |
 | `--no-verify` | `a`: do not decompress the stream to check it before writing (faster; a codec bug would then only show when extracting, where the hash catches it). The `.pza` is the same byte for byte |
@@ -66,8 +66,10 @@ one block at a time, takes the least. `a` leaves as they are in the `.pza`:
 - the streams that do not fit in what it opens of a file: 256 MiB plus 16
   times the file's size, 2 GiB at most, so that a small zip that holds
   gigabytes does not take all the memory the machine has;
-- images of more than 256 MiB, or whose pixels take more than 64 MiB plus
-  64 times the image's size;
+- images whose pixels, or JPEG coefficients, take more than 32 MiB plus 32
+  times the images' size, all of a file's together (512 MiB the largest),
+  so that a small file that declares gigabytes of pixels takes neither the
+  memory nor the time; and PNGs under 1 KB;
 - streams cut into very many tiny blocks: more than one every 3 bytes, or,
   in large streams, every 10.
 

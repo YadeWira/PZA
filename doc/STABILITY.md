@@ -33,7 +33,7 @@ Described at the top of `pas/pzaformat.pas` (the header) and
 |---|---|---|
 | format | header, byte 4 | 1: magic `PZA\x1A`, flags (bit 0, stored), original size, BLAKE3-128, payload |
 | codec version | payload, byte 0 | 1: the model's byte, the segments (raw, deflate), the data; 2 (since 0.3.0), the same and the images taken out of the data |
-| image kind | codec version 2, each image | 0, the same as an earlier one; 1, PJA's codec stream; 2, PPA's (each with its own version byte, fixed since those projects' 0.9.0) |
+| image kind | codec version 2, each image | 0, the same as an earlier one; 1, PJA's codec stream (its versions 5 and 7); 2, PPA's (each with its own version byte, fixed since those projects' 0.9.0) |
 | model | payload, byte 1 | 0, the data as they are; 1, one zpaq block; 2, several zpaq blocks |
 | recipe version | each deflate segment's recipe, byte 0 | 3 to 7, PPA's (`vendor/ppa/PREFLATE.md`): 3, zlib's parameters and flushes, miniz, corrections; 4 adds libdeflate; 5, zopfli; 6, zopfli's Rust port; 7, zlib-ng |
 

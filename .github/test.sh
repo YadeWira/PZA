@@ -39,8 +39,9 @@ echo "every sample back"
 # what earlier builds wrote keeps opening (doc/STABILITY.md): each file
 # verified against the size and BLAKE3 it carries
 last "$OUT/pza" t tests/compat/*/*.pza
-# the images in a zip: eight taken (one of them a repeat), the cut ones not
-"$OUT/pza" info tests/samples/images.zip | grep -q ', 8 images' || { "$OUT/pza" info tests/samples/images.zip | tail -1; echo 'FAIL: images.zip'; exit 1; }
+# the images in a zip: six taken (one of them a repeat); not the
+# cut ones, nor those that would not come out smaller than by the model
+"$OUT/pza" info tests/samples/images.zip | grep -q ', 6 images' || { "$OUT/pza" info tests/samples/images.zip | tail -1; echo 'FAIL: images.zip'; exit 1; }
 # the reader without memory agrees with the parser
 "$OUT/tests/test_skim" vendor/ppa/tests/recipes/*.zlib
 # made to take memory: a zip of 300 MB of zeros (more than PZA opens for its
@@ -60,14 +61,37 @@ random.seed(1)
 b = b''.join(b'\0' + (50000).to_bytes(2, 'little') + (15535).to_bytes(2, 'little') + random.randbytes(50000) for _ in range(20))
 with open(d + '/late.gz', 'wb') as f:
     f.write(b'\x1f\x8b\x08\0\0\0\0\0\0\3' + b + four * 600000 + b'\3\0' + bytes(8))
+# images of a few KB that declare hundreds of MB: a flat PNG, one with a
+# second IHDR, a tall interlaced one, a JPEG whose height comes in a DNL
+import struct, zlib
+def ch(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+def ihdr(w, h, b=8, i=0): return ch(b'IHDR', struct.pack('>IIBBBBB', w, h, b, 0, 0, 0, i))
+def seg(m, d): return bytes([255, m]) + struct.pack('>H', len(d) + 2) + d
+S, E = b'\x89PNG\r\n\x1a\n', ch(b'IEND', b'')
+z = zlib.compress(bytes(20000 * 20001), 9)
+ht = b''.join(seg(0xC4, bytes([c, 1] + [0] * 16)) for c in (0, 16))
+j = (b'\xff\xd8' + seg(0xDB, b'\0' + b'\1' * 64) + seg(0xC0, struct.pack('>BHHB', 8, 0, 16384, 1) + b'\1\x11\0') + ht
+     + seg(0xDA, b'\1\1\0\0\x3f\0') + random.randbytes(300).replace(b'\xff', b'\0') + seg(0xDC, struct.pack('>H', 16384)) + b'\xff\xd9')
+with zipfile.ZipFile(d + '/pixels.zip', 'w') as f:
+    f.writestr('flat', S + ihdr(20000, 20000) + ch(b'IDAT', z) + E)
+    f.writestr('two', S + ihdr(16, 16) + ch(b'IDAT', zlib.compress(bytes(272))) + ihdr(20000, 20000) + ch(b'IDAT', z) + E)
+    f.writestr('tall', S + ihdr(64, 40000000, 1, 1) + ch(b'IDAT', z) + ch(b'teXt', random.randbytes(300000)) + E)
+    for i in range(4): f.writestr('dnl%d' % i, j[:-2] + seg(0xFE, b'%d' % i) + j[-2:])
 PY
-for n in zeros.zip blocks.gz late.gz; do
+for n in zeros.zip blocks.gz late.gz pixels.zip; do
   ( [ "$(uname -s)" != Linux ] || ulimit -v 1500000
     "$OUT/pza" a -q --fast --no-sync -th 1 "$D/$n" -o "$D/x/$n.pza" && "$OUT/pza" x -q --no-sync -th 1 "$D/x/$n.pza" -o "$D/x/$n" ) \
     && cmp -s "$D/$n" "$D/x/$n" || { echo "FAIL: $n, made to take memory"; exit 1; }
   rm "$D/$n" "$D/x/$n" "$D/x/$n.pza"      # (not in hash.txt: Python's zlib made them)
 done
 echo "files made to take memory: back"
+# .pza files made by hand whose images' streams, of a few hundred bytes,
+# hold hundreds of MB of pixels: refused before any is decoded
+for f in tests/bad/image-*.pza; do
+  r=0; ( [ "$(uname -s)" != Linux ] || ulimit -v 600000; "$OUT/pza" t --max-output=0 "$f" ) > "$OUT/bad.txt" 2>&1 || r=$?
+  [ $r = 1 ] && grep -q 'damaged: .*image' "$OUT/bad.txt" || { cat "$OUT/bad.txt"; echo "FAIL: $f (exit $r)"; exit 1; }
+done
+echo "images made by hand: refused"
 # a .pza whose zpaq block has a model of its own: one that never ends, one of
 # 4 GiB; refused at once
 python3 - "$D" <<'PY'

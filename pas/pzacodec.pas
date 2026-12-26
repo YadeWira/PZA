@@ -37,7 +37,7 @@
              IMG_SAME: varint which earlier image it repeats (from 0);
              else varint its size, varint the length of its stream
       the images' streams, one after another: IMG_JPEG, PJA's codec
-             stream; IMG_PNG, PPA's
+             stream (versions 5 and 7); IMG_PNG, PPA's
     with MODEL_ZPAQ_BLOCKS:
       varint number of blocks (at least 2)
       per block: varint the data's bytes in it (at least 1), varint the
@@ -112,7 +112,7 @@ type
     stream: TBytes;
   end;
   TImageRecs = array of TImageRec;
-  TImageBack = (ibOk, ibDamaged, ibLater);
+  TImageBytes = array of TBytes;
 
   ECodec = class(Exception);
   { written by a later PZA }
@@ -131,10 +131,10 @@ type
 
 var
   { pzaimage's, in a program that uses it. ImagesTake takes the images out
-    of data, whose segments end at ends; ImageBack gives one back. nil: no
+    of data, whose segments end at ends; ImagesBack gives them back (or raises). nil: no
     image is looked for, and a payload with images is a later PZA's }
   ImagesTake: function(var data: TBytes; const ends: array of SizeInt; level, threads: Integer): TImageRecs = nil;
-  ImageBack: function(kind: Byte; const stream: TBytes; size: SizeInt; threads: Integer; out img: TBytes): TImageBack = nil;
+  ImagesBack: function(const recs: TImageRecs; threads: Integer): TImageBytes = nil;
   { the threads a file's zpaq blocks are coded on: set before any work
     (pza's -th), read only after; the payload does not depend on it }
   CodecThreads: Integer = 1;
@@ -633,30 +633,11 @@ begin
   Result := SizeInt(v);
 end;
 
-type
-  { a payload's images: what each thread of ParallelFor does }
-  TImagesBack = class
-    recs: TImageRecs;
-    imgs: array of TBytes;
-    inner: Integer;
-    procedure Decode(i: SizeInt);
-  end;
-
-procedure TImagesBack.Decode(i: SizeInt);
-begin
-  if recs[i].kind = IMG_SAME then Exit;
-  case ImageBack(recs[i].kind, recs[i].stream, recs[i].size, inner, imgs[i]) of
-    ibLater: raise ECodecLater.Create('an image''s stream of a later PZA');
-    ibDamaged: Damaged('an image''s stream');
-  end;
-  recs[i].stream := nil;
-end;
-
 function CodecDecode(const p: TBytes; cap: QWord; anyData: Boolean): TBytes;
 var r: TIn; nseg, i, outN, total, rawTotal, plainTotal, piece, pieceAt: SizeInt; model: Byte;
     kinds: array of Byte; lens, slen: array of SizeInt; recipes: array of TBytes;
     v: QWord; defl: TPzaDefl; plain, stream: TBytes; data: array of TBytes; nb, at, sumBlk: SizeInt; bs: TBlocks; blkLen: array of SizeInt;
-    ver, nimg, dataTotal, sumImg, inImg, gapLeft, imgAt: SizeInt; ib: TImagesBack; m: SizeInt;
+    ver, nimg, dataTotal, sumImg, inImg, gapLeft, imgAt: SizeInt; ib: record recs: TImageRecs; imgs: TImageBytes; end;
   { a length of the data: at most what the model can give (its own bound
     is checked again by the decoder), and with MODEL_NONE what is left }
   function DataLen(limit: QWord): SizeInt;
@@ -713,7 +694,7 @@ begin
   nimg := 0; inImg := 0; imgAt := 0; gapLeft := 0;
   r.b := p; r.pos := 0;
   v := r.Byte1;
-  if (v > CODEC_VERSION) or ((v = 2) and (ImageBack = nil)) then raise ECodecLater.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
+  if (v > CODEC_VERSION) or ((v = 2) and (ImagesBack = nil)) then raise ECodecLater.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
   if v = 0 then Damaged('codec version');
   ver := SizeInt(v);
   model := r.Byte1;
@@ -757,14 +738,13 @@ begin
   if not anyData and (QWord(plainTotal) > CodecKeep(cap)) then
     raise ECodecLimit.Create('its streams hold ' + IntToStr(plainTotal) + ' bytes, more than this PZA writes for a file this size');
   dataTotal := rawTotal + plainTotal;
-  ib := TImagesBack.Create;
-  try
+  ib.recs := nil; ib.imgs := nil;
   if ver = 2 then begin
     v := r.VarInt;
     { each takes at least 3 bytes }
     if (v = 0) or (v > QWord(Length(p) - r.pos) div 3) then Damaged('the number of images');
     nimg := SizeInt(v);
-    SetLength(ib.recs, nimg); SetLength(ib.imgs, nimg); SetLength(blkLen, nimg);
+    SetLength(ib.recs, nimg); SetLength(blkLen, nimg);
     sumImg := 0;
     for i := 0 to nimg - 1 do
       with ib.recs[i] do begin
@@ -799,12 +779,7 @@ begin
         ib.recs[i].stream := Copy(p, r.pos, blkLen[i]);
         Inc(r.pos, blkLen[i]);
       end;
-    m := BlockThreads;
-    ib.inner := m div nimg;
-    if ib.inner < 1 then ib.inner := 1;
-    ParallelFor(nimg, m, @ib.Decode);
-    for i := 0 to nimg - 1 do
-      if ib.recs[i].kind = IMG_SAME then ib.imgs[i] := ib.imgs[ib.recs[i].same];
+    ib.imgs := ImagesBack(ib.recs, BlockThreads);
     gapLeft := ib.recs[0].gap;
   end;
   if model = MODEL_NONE then begin
@@ -878,9 +853,6 @@ begin
       end;
   finally
     defl.Free;
-  end;
-  finally
-    ib.Free;
   end;
 end;
 

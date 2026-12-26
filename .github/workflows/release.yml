@@ -107,6 +107,11 @@ jobs:
             cp vendor/ppa/vendor/zopfli/COPYING "$d/LICENSE-zopfli"
             cp vendor/ppa/vendor/zlib-ng/LICENSE.md "$d/LICENSE-zlib-ng.md"
           done
+          # and the JPEG codec PJA's (the plugin has no images)
+          for d in "$CLI" "$LIBP"; do
+            cp vendor/pja/LICENSE "$d/LICENSE-PJA"
+            cp vendor/pja/NOTICE "$d/NOTICE-PJA"
+          done
           for d in "$CLI" "$ZSP" "$LIBP"; do
             case $P in
               windows-*) 7z a -tzip -bso0 "dist/$d.zip" "$d" ;;

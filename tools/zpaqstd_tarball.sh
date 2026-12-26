@@ -22,6 +22,10 @@ mkdir -p "$W/$NAME"
 # shellcheck disable=SC2046
 git archive "$C" LICENSE NOTICE pas/plugin vendor/ppa \
   $(git ls-tree --name-only "$C" pas/ | grep -E '\.(pas|inc|c|h)$|build_c\.sh$' | grep -v pzaimage) | tar -x -C "$W/$NAME" --exclude='vendor/ppa/tests' $(printf -- '--exclude=vendor/ppa/pas/%s ' ppacodec.pas ppapng.pas 'ppapix*' 'ppamodel*' 'ppafast*' 'ppastatic*' ppastage.pas ppacpu.pas)
+# nor what their notes say of the images
+sed -i '/^Image codecs$/,/^ZPAQL compiler$/{/^ZPAQL compiler$/!d}' "$W/$NAME/NOTICE"
+sed -i -e '/^- `pas\/` too: ppacodec/,/^- `vendor\/libdeflate`/{/^- `vendor\/libdeflate`/!d}' \
+  -e 's/: the deflate engine and the PNG codec, vendored/: the deflate engine, vendored/' "$W/$NAME/vendor/ppa/VENDOR.md"
 PCOMP=$(git show "$C:pas/plugin/pza1zpaql.inc" | sed -n 's/.*PZA1_ZPAQL_PCOMP_BYTES = \([0-9]*\);.*/\1/p')
 sed -e "s/@COMMIT@/$C/g" -e "s/@TAG@/${TAG:+ (tag \`$TAG\`)}/" -e "s/@PCOMP@/${PCOMP:-?}/" \
   "$W/$NAME/pas/plugin/VENDOR.md" > "$W/$NAME/VENDOR.md"
