@@ -38,4 +38,7 @@ for t in test_blake3 test_format probe_deflate test_zpaq test_pza1; do
   $FPC -O1 $V -Fu"$HERE/pas" -Fi"$HERE/pas" -FU"$OUT/tests/u" -o"$OUT/tests/$t$EXE" "$HERE/pas/tests/$t.pas" > "$OUT/fpc.log" 2>&1 \
     || { cat "$OUT/fpc.log"; exit 1; }
 done
+# as the release is built: it is there for the optimizer
+$FPC -O3 -dPZA_FAST -dPPA_FAST $V -Fu"$HERE/pas" -Fi"$HERE/pas" -FU"$OUT/rel" -o"$OUT/tests/test_skim$EXE" "$HERE/pas/tests/test_skim.pas" > "$OUT/fpc.log" 2>&1 \
+  || { cat "$OUT/fpc.log"; exit 1; }
 echo "built $OUT/pza and $OUT/tests"

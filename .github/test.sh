@@ -39,6 +39,49 @@ echo "every sample back"
 # what earlier builds wrote keeps opening (doc/STABILITY.md): each file
 # verified against the size and BLAKE3 it carries
 last "$OUT/pza" t tests/compat/*/*.pza
+# the reader without memory agrees with the parser
+"$OUT/tests/test_skim" vendor/ppa/tests/recipes/*.zlib
+# made to take memory: a zip of 300 MB of zeros (more than PZA opens for its
+# size: raw bytes), a gzip of
+# 2.4 million empty blocks, at its start and after 1 MB of bytes; on Linux with 1.5 GB
+# of address space, which 0.2.0 passed
+python3 - "$D" <<'PY'
+import sys, zipfile
+d = sys.argv[1]
+with zipfile.ZipFile(d + '/zeros.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('zeros', bytes(300 * 1000 * 1000))
+four = sum(2 << (10 * i) for i in range(4)).to_bytes(5, 'little')
+with open(d + '/blocks.gz', 'wb') as f:
+    f.write(b'\x1f\x8b\x08\0\0\0\0\0\0\3' + four * 600000 + b'\3\0' + bytes(8))
+import random
+random.seed(1)
+b = b''.join(b'\0' + (50000).to_bytes(2, 'little') + (15535).to_bytes(2, 'little') + random.randbytes(50000) for _ in range(20))
+with open(d + '/late.gz', 'wb') as f:
+    f.write(b'\x1f\x8b\x08\0\0\0\0\0\0\3' + b + four * 600000 + b'\3\0' + bytes(8))
+PY
+for n in zeros.zip blocks.gz late.gz; do
+  ( [ "$(uname -s)" != Linux ] || ulimit -v 1500000
+    "$OUT/pza" a -q --fast --no-sync -th 1 "$D/$n" -o "$D/x/$n.pza" && "$OUT/pza" x -q --no-sync -th 1 "$D/x/$n.pza" -o "$D/x/$n" ) \
+    && cmp -s "$D/$n" "$D/x/$n" || { echo "FAIL: $n, made to take memory"; exit 1; }
+  rm "$D/$n" "$D/x/$n" "$D/x/$n.pza"      # (not in hash.txt: Python's zlib made them)
+done
+echo "files made to take memory: back"
+# a .pza whose zpaq block has a model of its own: one that never ends, one of
+# 4 GiB; refused at once
+python3 - "$D" <<'PY'
+import sys
+def model(comp, code):
+    h = bytes([0, 0, 0, 0, 1]) + comp + b'\0' + code + b'\0'
+    return b'PZA\x1a\1\0' + (100).to_bytes(8, 'little') + bytes(16) + bytes([1, 1, 1, 0, 100]) + \
+        b'zPQ\1\1' + len(h).to_bytes(2, 'little') + h + b'\1\0\0\0' + b'\xff' * 64
+open(sys.argv[1] + '/hang.pza', 'wb').write(model(bytes([1, 128]), bytes([0x3f, 0xfe])))
+open(sys.argv[1] + '/huge.pza', 'wb').write(model(bytes([2, 30, 255]), bytes([0x38])))
+PY
+for n in hang huge; do
+  "$OUT/pza" t "$D/$n.pza" 2>&1 | grep -q "a zpaq model PZA does not write" || { echo "FAIL: $n.pza"; exit 1; }
+  rm "$D/$n.pza"
+done
+echo "zpaq models made by hand: refused"
 # streams of zlib-ng (PPA's golden ones), their .pza hashed too
 for f in vendor/ppa/tests/recipes/*-zngk2-*.zlib; do
   n=$(basename "$f")

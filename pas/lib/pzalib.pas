@@ -209,11 +209,12 @@ begin
     declared := 0;
     for i := 13 downto 6 do declared := (declared shl 8) or c[i];
     if declared > cap then Exit(PZA_E_MEMORY);
-    a := PdaDecode(c);
+    a := PdaDecodeData(c, declared, maxSize = High(SizeUInt));
     if Hand(a, output^, outSize^) then Result := PZA_OK else Result := PZA_E_MEMORY;
   except
     on EOutOfMemory do Result := PZA_E_MEMORY;
     on EPdaLater do Result := PZA_E_VERSION;
+    on EPdaLimit do Result := PZA_E_MEMORY;
     { a damaged stream may break the codec's own checks }
     else Result := PZA_E_DATA;
   end;

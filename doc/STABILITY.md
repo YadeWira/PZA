@@ -13,6 +13,10 @@ What may always change: speed, the encoder's choices, and the streams PZA
 takes (more, never fewer, but for limits on memory). For the same file a later release may write
 other bytes, in a format every later release reads.
 
+One case needs an option: a `.pza` of 0.1.0 or 0.2.0 whose streams hold
+more than 256 MiB plus 16 times the original (or 2 GiB) extracts with
+`--max-output=0` (libpza: `max_size` `SIZE_MAX`), since a file made to exhaust the memory looks the same.
+
 A release that meets a version it does not know refuses the file and says
 so ("a .pza of format 2, which this version does not read", "a model of a
 later PZA", "a recipe of a later PZA"); it never reads it as something

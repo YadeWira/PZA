@@ -69,6 +69,10 @@ const
   SEG_DEFLATE = 1;
   { the most bytes one stream may inflate to }
   MAX_PLAIN = SizeInt(1) shl 30;
+  { the most a file's streams may hold in all: CodecKeep }
+  KEEP_BASE = 256 * 1024 * 1024;
+  KEEP_RATE = 16;
+  KEEP_MAX = High(LongInt);
 
 type
   { what the coder saw }
@@ -84,6 +88,8 @@ type
   ECodec = class(Exception);
   { written by a later PZA }
   ECodecLater = class(ECodec);
+  { holds more data than the caller allows }
+  ECodecLimit = class(ECodec);
 
   { a segment of a file: SEG_RAW, the bytes a[pos .. pos+len); SEG_DEFLATE,
     the stream there, the bytes it holds and its recipe (pzadefl) }
@@ -112,9 +118,17 @@ var
   (pza a --best): every stream searched, no kind-3 hint (pzadefl).
   keepZlib (pza1): only streams TPzaDefl.AsZlib takes are kept, and only
   while the bytes they hold are not more than this in all, so that they are
-  never held in memory either; the rest is raw. -1: every stream, no limit. }
+  never held in memory either; the rest is raw. -1: every stream, up to
+  CodecKeep. }
 function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats; best: Boolean = False;
   keepZlib: SizeInt = -1): Boolean;
+
+{ The most bytes the encoder keeps from the streams of a file of size
+  bytes: 256 MiB and 16 times the file, never past 2 GiB. A small file may
+  inflate to a thousand times its size; the streams that do not fit stay as
+  raw bytes, given up while they are inflated. The same on every machine,
+  so that the .pza is. (0.1.0 and 0.2.0 had no such limit.) }
+function CodecKeep(size: QWord): QWord;
 
 { The payload for a file: its streams as recipes and their bytes, and
   every other byte as it is, all through the model; a file with no stream
@@ -125,8 +139,10 @@ function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
 
 { The file a payload gives. cap: the most bytes it may give (the declared
   size). Raises ECodec on a damaged payload, one of a later PZA, or an
-  output that would pass cap. }
-function CodecDecode(const p: TBytes; cap: QWord): TBytes;
+  output that would pass cap; ECodecLimit, before decoding anything, when
+  its streams hold more than CodecKeep(cap), which only 0.1.0 and 0.2.0
+  wrote, and a file made to exhaust the memory: anyData takes it. }
+function CodecDecode(const p: TBytes; cap: QWord; anyData: Boolean = False): TBytes;
 
 implementation
 
@@ -139,7 +155,9 @@ type
     n: SizeInt;
     rawStart: SizeInt;           { the first byte not in a segment yet }
     defl: TPzaDefl;
-    room: SizeInt;               { CodecSegments' keepZlib, what is left of it }
+    room: SizeInt;               { what the streams may still hold }
+    zlibOnly: Boolean;           { CodecSegments' keepZlib was given }
+    wasted: Int64;               { the cost of the candidates refused }
     st: TCodecStats;
     procedure Add(const s: TSeg);
     { a[start..start+maxLen) may hold a stream at its start: when taken,
@@ -161,20 +179,22 @@ begin
   Result := 0;
   { a stream that holds more than there is room for is given up while it is
     inflated }
-  if room >= 0 then defl.maxPlain := room;
+  defl.maxPlain := MAX_PLAIN;
+  if room < MAX_PLAIN then defl.maxPlain := room;
+  { candidates that lead nowhere may cost some times the file, no more }
+  if wasted > 4 * Int64(KEEP_BASE) + KEEP_RATE * Int64(Length(a)) then Exit;
   if (start < rawStart) or (maxLen <= 0) or (start > Length(a) - maxLen) then Exit;
   if not defl.Analyze(a, start, maxLen, framing, plain, recipe, used) then begin
+    Inc(wasted, defl.looked);
     Inc(st.Refused);
     Exit;
   end;
-  if room >= 0 then begin
-    { passed over, its bytes left for the raw segment }
-    if (Length(plain) = 0) or not TPzaDefl.AsZlib(plain, recipe, z) then begin
-      Inc(st.Refused);
-      Exit(used);
-    end;
-    Dec(room, Length(plain));
+  { passed over, its bytes left for the raw segment }
+  if zlibOnly and ((Length(plain) = 0) or not TPzaDefl.AsZlib(plain, recipe, z)) then begin
+    Inc(st.Refused);
+    Exit(used);
   end;
+  Dec(room, Length(plain));
   if start > rawStart then begin
     s := Default(TSeg);
     s.kind := SEG_RAW; s.pos := rawStart; s.len := start - rawStart;
@@ -373,14 +393,20 @@ begin
   Inc(n, count);
 end;
 
+function CodecKeep(size: QWord): QWord;
+begin
+  if size >= (KEEP_MAX - KEEP_BASE) div KEEP_RATE then Exit(KEEP_MAX);
+  Result := KEEP_BASE + KEEP_RATE * size;
+end;
+
 function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats; best: Boolean;
   keepZlib: SizeInt): Boolean;
 var bd: TBuilder;
 begin
   bd := Default(TBuilder);
   bd.a := a;
-  bd.room := keepZlib;
-  if bd.room > MAX_PLAIN then bd.room := MAX_PLAIN;
+  bd.zlibOnly := keepZlib >= 0;
+  if bd.zlibOnly then bd.room := keepZlib else bd.room := CodecKeep(Length(a));
   bd.defl := TPzaDefl.Create(MAX_PLAIN);
   bd.defl.corrHint := not best;
   try
@@ -420,24 +446,34 @@ procedure TBlocks.Decompress(i: SizeInt);
 var b: TBytes;
 begin
   b := blks[i];
-  blks[i] := ZpaqDecompress(b, lens[i]);
+  blks[i] := ZpaqDecompress(b, lens[i], True);
   if Length(blks[i]) <> lens[i] then raise EZpaq.Create('damaged: a zpaq block shorter than its declared size');
 end;
 
 function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
   level: Integer): Boolean;
-var segs: TCodecSegs; o, dt: TOut; i, nb, at, bsize: SizeInt; blk: TBytes; bs: TBlocks;
+var segs: TCodecSegs; o, dt: TOut; i, nb, at, bsize: SizeInt; blk: TBytes; bs: TBlocks; plens: array of SizeInt;
 begin
   payload := nil;
   CodecSegments(a, segs, st, level = ZLEVEL_BEST);
   if Length(a) = 0 then Exit(False);
   o := Default(TOut);
+  { the data in one piece, of its exact length; each stream's own copy goes
+    as soon as it is in }
   dt := Default(TOut);
+  SetLength(plens, Length(segs));
+  at := 0;
+  for i := 0 to High(segs) do
+    if segs[i].kind = SEG_RAW then Inc(at, segs[i].len)
+    else begin plens[i] := Length(segs[i].plain); Inc(at, plens[i]); end;
+  SetLength(dt.b, at);
   for i := 0 to High(segs) do
     if segs[i].kind = SEG_RAW then dt.Bytes(a, segs[i].pos, segs[i].len);
   for i := 0 to High(segs) do
-    if segs[i].kind = SEG_DEFLATE then dt.Bytes(segs[i].plain, 0, Length(segs[i].plain));
-  SetLength(dt.b, dt.n);
+    if segs[i].kind = SEG_DEFLATE then begin
+      dt.Bytes(segs[i].plain, 0, plens[i]);
+      segs[i].plain := nil;
+    end;
   nb := 1;
   if (level <> 0) and (CodecBlock > 0) then begin
     bsize := CodecBlock;
@@ -454,7 +490,7 @@ begin
       o.Byte1(kind);
       if kind = SEG_RAW then o.VarInt(len)
       else begin
-        o.VarInt(Length(plain));
+        o.VarInt(plens[i]);
         o.VarInt(len);
         o.VarInt(Length(recipe));
         o.Bytes(recipe, 0, Length(recipe));
@@ -534,10 +570,10 @@ begin
   Result := SizeInt(v);
 end;
 
-function CodecDecode(const p: TBytes; cap: QWord): TBytes;
-var r: TIn; nseg, i, rawAt, plainAt, outN, total, rawTotal, plainTotal: SizeInt; model: Byte;
+function CodecDecode(const p: TBytes; cap: QWord; anyData: Boolean): TBytes;
+var r: TIn; nseg, i, outN, total, rawTotal, plainTotal, piece, pieceAt: SizeInt; model: Byte;
     kinds: array of Byte; lens, slen: array of SizeInt; recipes: array of TBytes;
-    v: QWord; defl: TPzaDefl; plain, stream, d: TBytes; nb, at, sumBlk: SizeInt; bs: TBlocks; blkLen: array of SizeInt;
+    v: QWord; defl: TPzaDefl; plain, stream: TBytes; data: array of TBytes; nb, at, sumBlk: SizeInt; bs: TBlocks; blkLen: array of SizeInt;
   { a length of the data: at most what the model can give (its own bound
     is checked again by the decoder), and with MODEL_NONE what is left }
   function DataLen(limit: QWord): SizeInt;
@@ -547,8 +583,25 @@ var r: TIn; nseg, i, rawAt, plainAt, outN, total, rawTotal, plainTotal: SizeInt;
     if v > limit then Damaged('a length past the declared size');
     Result := SizeInt(v);
   end;
+  { the next count bytes of the data; a piece goes as soon as it is used }
+  procedure Take(dst: PByte; count: SizeInt);
+  var k: SizeInt;
+  begin
+    while count > 0 do begin
+      if piece > High(data) then Damaged('the data''s length');
+      k := Length(data[piece]) - pieceAt;
+      if k > count then k := count;
+      if k > 0 then Move(data[piece][pieceAt], dst^, k);
+      Inc(dst, k); Inc(pieceAt, k); Dec(count, k);
+      if pieceAt = Length(data[piece]) then begin
+        data[piece] := nil;
+        Inc(piece); pieceAt := 0;
+      end;
+    end;
+  end;
 begin
   Result := nil;
+  piece := 0; pieceAt := 0;
   r.b := p; r.pos := 0;
   v := r.Byte1;
   if v > CODEC_VERSION then raise ECodecLater.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
@@ -591,16 +644,19 @@ begin
       Damaged('a length past the end');
     if QWord(plainTotal) > 1033 * cap + 1024 then Damaged('more data than the streams can hold');
   end;
+  if not anyData and (QWord(plainTotal) > CodecKeep(cap)) then
+    raise ECodecLimit.Create('its streams hold ' + IntToStr(plainTotal) + ' bytes, more than this PZA writes for a file this size');
   if model = MODEL_NONE then begin
-    d := p;
-    rawAt := r.pos;
+    if rawTotal + plainTotal <> Length(p) - r.pos then Damaged('the data''s length');
+    data := [p];
+    pieceAt := r.pos;
   end else if model = MODEL_ZPAQ then begin
     try
-      d := ZpaqDecompress(Copy(p, r.pos, Length(p) - r.pos), rawTotal + plainTotal);
+      data := [ZpaqDecompress(Copy(p, r.pos, Length(p) - r.pos), rawTotal + plainTotal, True)];
     except
       on e: EZpaq do Damaged(e.Message);
     end;
-    rawAt := 0;
+    if Length(data[0]) <> rawTotal + plainTotal then Damaged('the data''s length');
   end else begin
     { the blocks: their data add up to the segments', their lengths to
       what is left of the payload }
@@ -632,30 +688,28 @@ begin
       except
         on e: EZpaq do Damaged(e.Message);
       end;
-      SetLength(d, at);
-      for i := 0 to nb - 1 do begin
-        Move(bs.blks[i][0], d[bs.starts[i]], bs.lens[i]);
-        bs.blks[i] := nil;
-      end;
+      data := bs.blks;
+      bs.blks := nil;
     finally
       bs.Free;
     end;
-    rawAt := 0;
   end;
-  plainAt := rawAt + rawTotal;
-  if (plainAt > Length(d)) or (plainAt + plainTotal <> Length(d)) then Damaged('the data''s length');
+  { the data: the raw segments' first, then the streams' }
   SetLength(Result, total);
+  outN := 0;
+  for i := 0 to nseg - 1 do begin
+    if (kinds[i] = SEG_RAW) and (lens[i] > 0) then Take(@Result[outN], lens[i]);
+    Inc(outN, slen[i]);
+  end;
   outN := 0;
   defl := TPzaDefl.Create(MAX_PLAIN);
   try
     for i := 0 to nseg - 1 do
-      if kinds[i] = SEG_RAW then begin
-        if lens[i] > 0 then Move(d[rawAt], Result[outN], lens[i]);
-        Inc(rawAt, lens[i]);
-        Inc(outN, lens[i]);
-      end else begin
-        plain := Copy(d, plainAt, lens[i]);
-        Inc(plainAt, lens[i]);
+      if kinds[i] = SEG_RAW then Inc(outN, lens[i])
+      else begin
+        plain := nil;
+        SetLength(plain, lens[i]);
+        if lens[i] > 0 then Take(@plain[0], lens[i]);
         if not defl.Rebuild(plain, recipes[i], stream) then Damaged('a recipe that does not rebuild');
         if Length(stream) <> slen[i] then Damaged('a stream rebuilt to another length');
         Move(stream[0], Result[outN], slen[i]);

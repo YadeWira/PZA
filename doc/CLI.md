@@ -32,7 +32,7 @@ then the file and a 30-byte header.
 | `-th N`, `--threads=N` | threads; by default the processors, up to 8. Files are worked on at once, the largest first; when there are fewer files than threads, the rest go to each file's 16 MiB blocks. The `.pza` is the same with any N. Each file's lines come out in the order of the inputs |
 | `--fast` | `a`: zpaq `-m4`'s model instead of `-m5`'s: about 3 times as fast, a few percent larger. `x` reads both |
 | `--best` | `a`: `-m5`'s model in blocks of 64 MiB instead of 16 MiB: about 3% smaller for files whose data pass 16 MiB, on fewer threads. And each deflate stream is searched for its recipe: without `--best`, a zip of an encoder PPA does not emulate (PKZIP 2.04g's) tries the last stream's predictor first, 2 to 3 times faster and about 0.1% larger. Otherwise, below 16 MiB, the same `.pza` as without it |
-| `--max-output=SIZE` | `x`, `t`: refuse a declared original above SIZE (`256M` by default, `K`/`M`/`G`, `0` = no limit), before decoding |
+| `--max-output=SIZE` | `x`, `t`: refuse a declared original above SIZE (`256M` by default, `K`/`M`/`G`, `0` = no limit), before decoding. With any limit, also one whose streams hold more than `a` keeps (below, "Memory") |
 | `--keep-corrupt` | `x`: an output that does not verify stays as `NAME.corrupt` |
 | `--no-verify` | `a`: do not decompress the stream to check it before writing (faster; a codec bug would then only show when extracting, where the hash catches it). The `.pza` is the same byte for byte |
 | `--no-sync` | do not wait for each output to reach the disk before it takes its name; after a power cut an output may be empty or missing |
@@ -57,6 +57,26 @@ errors go to stderr.
 | 2 | usage error: an unknown command or option, a value out of range, an option for another command, `--cpu` with a path not here |
 | 3 | a bug in PZA: an exception that is not about the file or the system. The run ends with `This is a bug in PZA. Please run: pza report FILE and open an issue at https://github.com/YadeWira/PZA/issues` |
 | 130, 143, 129, 141 | ended by SIGINT, SIGTERM, SIGHUP or SIGPIPE, after deleting the temporaries it was writing |
+
+## Memory
+
+A file is worked on whole in memory, one a thread. `-th 1`, one file and
+one block at a time, takes the least. `a` leaves as they are in the `.pza`:
+
+- the streams that do not fit in what it opens of a file: 256 MiB plus 16
+  times the file's size, 2 GiB at most, so that a small zip that holds
+  gigabytes does not take all the memory the machine has;
+- streams cut into very many tiny blocks: more than one every 3 bytes, or,
+  in large streams, every 10.
+
+On top of what it opens, finding out how a stream was made may take some
+150 bytes for each byte of it (most take far less), one stream at a time
+in each file; and each thread that compresses or extracts a block has its
+model, hundreds of MiB each with `--best`.
+
+`x` and `t` refuse, before decoding, a `.pza` whose streams hold more than
+`a` opens. `a` does not write one, but 0.1.0 and 0.2.0 could, from files
+that expand that much: `--max-output=0` extracts those.
 
 ## Checking and reporting
 

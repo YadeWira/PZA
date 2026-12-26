@@ -78,7 +78,9 @@ int PZA_CALL pza_compress(const void *in, size_t in_size, void **out, size_t *ou
 /* A .pza -> the original, checked against its size and hash. Also a .pza
    the `pza` command stored (flag "stored"). max_size caps the original's
    size (0: no cap but the library's own, 2^31; above the cap:
-   PZA_E_MEMORY, before decoding). PZA_E_VERSION: a newer PZA wrote it. */
+   PZA_E_MEMORY, before decoding). Also PZA_E_MEMORY: its streams hold more
+   than PZA writes, 256 MiB plus 16 times the original and 2 GiB at most;
+   only 0.1.0 and 0.2.0 wrote such files, and max_size SIZE_MAX reads them. PZA_E_VERSION: a newer PZA wrote it. */
 int PZA_CALL pza_decompress(const void *in, size_t in_size, void **out, size_t *out_size,
                             size_t max_size, int threads);
 

@@ -24,7 +24,7 @@ CC="gcc -m32" FPC=/path/to/fpc-i386/fpc pas/lib/build.sh build/lib32   # 32-bit 
 |---|---|
 | `pza_version()` | `"pza 0.2.0"` |
 | `pza_compress(in, size, &out, &out_size, threads)` | a file -> a `.pza`, the bytes `pza a` writes, decoded back and compared first. `PZA_E_NOT_TAKEN` when PZA would only store it, or the file is empty or over 2 GiB: the caller stores it its own way |
-| `pza_decompress(in, size, &out, &out_size, max_size, threads)` | a `.pza` -> the original, checked against its size and BLAKE3-128. `max_size` caps the original (0: 2 GiB) |
+| `pza_decompress(in, size, &out, &out_size, max_size, threads)` | a `.pza` -> the original, checked against its size and BLAKE3-128. `max_size` caps the original (0: 2 GiB). `PZA_E_MEMORY` too when its streams hold more than PZA writes (256 MiB plus 16 times the original, 2 GiB at most), as a few of 0.1.0's and 0.2.0's may: `SIZE_MAX` reads them |
 | `pza_filter_encode(read, ctx, write, ctx, threads)` | the filter (below) over a stream given by callbacks |
 | `pza_filter_decode(...)` | its stream back |
 | `pza_free(p)` | frees what the library returned (never `free()`) |

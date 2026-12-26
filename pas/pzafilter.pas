@@ -297,9 +297,9 @@ begin
   end else if ((flags and 8) = 0) or (cs <> 0) then size := cs;
 end;
 
-{ blocks far smaller than any encoder's: each costs the parser some 400
-  bytes of memory, and the recipe search far more than its bytes }
-function TooManyBlocks(blocks, size: SizeInt): Boolean;
+{ blocks far smaller than most encoders' (the arrays they take, and the
+  time to look for their recipe): the stream stays raw }
+function FarTooManyBlocks(blocks, size: SizeInt): Boolean;
 begin
   Result := blocks > 1024 + size div 16;
 end;
@@ -337,12 +337,12 @@ begin
     if res.Ok then begin
       SetLength(s, Length(s) - Length(z.tail));
       z.tail := nil;
-      Result := (Length(s) >= MIN_STREAM) and not TooManyBlocks(Length(z.blocks), Length(s));
+      Result := (Length(s) >= MIN_STREAM) and not FarTooManyBlocks(Length(z.blocks), Length(s));
       if not Result then Inc(wasted, cost);
       Exit;
     end;
     { (the arrays of a stream that failed are up to twice as long as used) }
-    if last or (res.err <> zeTruncated) or TooManyBlocks(Length(z.blocks) div 2, k) then begin
+    if last or (res.err <> zeTruncated) or FarTooManyBlocks(Length(z.blocks) div 2, k) then begin
       Inc(wasted, cost);
       Exit;
     end;

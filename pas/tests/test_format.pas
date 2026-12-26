@@ -161,7 +161,34 @@ begin
   if outName <> '' then WriteFile(outName, p1);
 end;
 
+{ A payload whose streams hold more than CodecKeep allows: refused before
+  anything is decoded; with anyData it is read (and here is damaged) }
+procedure Limit;
+const
+  { codec version 1, one zpaq block, one deflate segment: 2^30 bytes held,
+    2,000,000 of stream, a recipe of 2 bytes, no data }
+  P: array[0..15] of Byte = (1, 1, 1, 1, $80, $80, $80, $80, $04, $80, $89, $7A, 2, 3, 0, 0);
+var d: TBytes; k: Integer; what: string;
 begin
+  Check(CodecKeep(0) = 256 * 1024 * 1024, 'CodecKeep: 256 MiB');
+  Check(CodecKeep(1000) = 256 * 1024 * 1024 + 16000, 'CodecKeep: 16 times the file');
+  Check(CodecKeep(High(QWord)) = High(LongInt), 'CodecKeep: 2 GiB at most');
+  SetLength(d, Length(P));
+  Move(P[0], d[0], Length(P));
+  for k := 0 to 1 do begin
+    what := '';
+    try
+      CodecDecode(d, 2000000, k = 1);
+    except
+      on ECodecLimit do what := 'limit';
+      on ECodec do what := 'damaged';
+    end;
+    if k = 0 then Check(what = 'limit', 'too much data: ' + what) else Check(what = 'damaged', 'any data: ' + what);
+  end;
+end;
+
+begin
+  Limit;
   if ParamCount >= 1 then Blocks(ParamStr(1), ParamStr(2));
   RoundTrip(nil, 'empty');
   RoundTrip(Bytes(1, 1), 'one byte');
