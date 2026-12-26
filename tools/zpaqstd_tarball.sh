@@ -18,9 +18,10 @@ trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/$NAME"
 # PZA's units (not the command's, libpza's or the tests'), the plugin and
 # its ZPAQL sources, and the vendored PPA engine without its golden streams
+# nor PPA's PNG codec (the images are the command's and libpza's)
 # shellcheck disable=SC2046
 git archive "$C" LICENSE NOTICE pas/plugin vendor/ppa \
-  $(git ls-tree --name-only "$C" pas/ | grep -E '\.(pas|inc|c|h)$|build_c\.sh$') | tar -x -C "$W/$NAME" --exclude='vendor/ppa/tests'
+  $(git ls-tree --name-only "$C" pas/ | grep -E '\.(pas|inc|c|h)$|build_c\.sh$' | grep -v pzaimage) | tar -x -C "$W/$NAME" --exclude='vendor/ppa/tests' $(printf -- '--exclude=vendor/ppa/pas/%s ' ppacodec.pas ppapng.pas 'ppapix*' 'ppamodel*' 'ppafast*' 'ppastatic*' ppastage.pas ppacpu.pas)
 PCOMP=$(git show "$C:pas/plugin/pza1zpaql.inc" | sed -n 's/.*PZA1_ZPAQL_PCOMP_BYTES = \([0-9]*\);.*/\1/p')
 sed -e "s/@COMMIT@/$C/g" -e "s/@TAG@/${TAG:+ (tag \`$TAG\`)}/" -e "s/@PCOMP@/${PCOMP:-?}/" \
   "$W/$NAME/pas/plugin/VENDOR.md" > "$W/$NAME/VENDOR.md"

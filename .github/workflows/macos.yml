@@ -21,7 +21,7 @@ jobs:
         run: sh .github/test.sh
       # the C part must build with clang too (a release may build it so)
       - name: The C part with clang
-        run: sudo apt-get install -y clang && CC=clang sh pas/build_c.sh build/clang-c
+        run: sudo apt-get install -y clang && CC=clang sh pas/build_c.sh build/clang-c && CC=clang sh pas/build_imgc.sh build/clang-c
       - uses: actions/upload-artifact@v4
         with:
           name: hash-linux-x64

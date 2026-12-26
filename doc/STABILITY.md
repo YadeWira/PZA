@@ -26,18 +26,23 @@ does not match them is not written under the output's name.
 ## The `.pza` file
 
 Described at the top of `pas/pzaformat.pas` (the header) and
-`pas/pzacodec.pas` (the payload). Four numbers say how to read one
-(all of today's values are 0.1.0's):
+`pas/pzacodec.pas` (the payload). Five numbers say how to read one
+(today's values are 0.1.0's but where it says):
 
 | number | where | values today |
 |---|---|---|
 | format | header, byte 4 | 1: magic `PZA\x1A`, flags (bit 0, stored), original size, BLAKE3-128, payload |
-| codec version | payload, byte 0 | 1: the model's byte, the segments (raw, deflate), the data |
+| codec version | payload, byte 0 | 1: the model's byte, the segments (raw, deflate), the data; 2 (since 0.3.0), the same and the images taken out of the data |
+| image kind | codec version 2, each image | 0, the same as an earlier one; 1, PJA's codec stream; 2, PPA's (each with its own version byte, fixed since those projects' 0.9.0) |
 | model | payload, byte 1 | 0, the data as they are; 1, one zpaq block; 2, several zpaq blocks |
 | recipe version | each deflate segment's recipe, byte 0 | 3 to 7, PPA's (`vendor/ppa/PREFLATE.md`): 3, zlib's parameters and flushes, miniz, corrections; 4 adds libdeflate; 5, zopfli; 6, zopfli's Rust port; 7, zlib-ng |
 
 A recipe carries the lowest version that can say it, so a file with no
 zlib-ng stream has no recipe of version 7.
+
+A file with no JPEG or PNG inside is written as codec version 1, the same
+bytes as 0.2.1's; one with an image taken is version 2, which 0.2.1 and
+earlier refuse ("a payload of a later PZA").
 
 A number's meaning includes everything that decides the bytes: the zpaq
 models `-m4` and `-m5` as libzpaq 7.12 computes them (a block's own header
@@ -53,6 +58,9 @@ the size and hash they carry. A later format adds its own folder and keeps
 this one. (`mixed.zip.blocks.pza` was put together from `test_format`'s
 payload, whose blocks are of a few KiB; `pza` itself cuts blocks only
 above 16 MiB.)
+
+`tests/compat/codec2/` holds files of codec version 2: JPEG (baseline,
+progressive, arithmetic, lossless) and PNG images, and a repeated one.
 
 ## zpaq-std's pza1
 

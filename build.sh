@@ -20,7 +20,7 @@ mkdir -p "$OUT/rel" "$OUT/tests/u"
 # "gcc -m32" for 32-bit x86). A compiler given by its full path (MSYS2's
 # MinGW-w64 gcc on Windows) needs its own folder on PATH.
 case ${CC:-} in /*) PATH=$(dirname "$CC"):$PATH; export PATH ;; esac
-sh pas/build_c.sh "$OUT/c" || { echo "the C part did not build (CC=${CC:-cc})"; exit 1; }
+{ sh pas/build_c.sh "$OUT/c" && sh pas/build_imgc.sh "$OUT/c"; } || { echo "the C part did not build (CC=${CC:-cc})"; exit 1; }
 # the C objects call no library: on Linux nm must find no undefined symbol
 # another of them does not define
 if [ "$(uname -s)" = Linux ] && command -v nm > /dev/null; then
@@ -29,7 +29,7 @@ if [ "$(uname -s)" = Linux ] && command -v nm > /dev/null; then
     echo "FAIL: the C objects need a library"; exit 1
   fi
 fi
-V="-Fuvendor/ppa/pas -Fivendor/ppa/pas -Fo$OUT/c"
+V="-dPJA_FAST -Fuvendor/ppa/pas -Fivendor/ppa/pas -Fuvendor/pja/pas -Fivendor/pja/pas -Fo$OUT/c"
 # -B: the program is rebuilt every time, so that it takes the commit and the date
 $FPC -B -O3 -dPZA_FAST -dPPA_FAST $V -Fu"$HERE/pas" -FU"$OUT/rel" -o"$OUT/pza$EXE" "$HERE/pas/pza.pas" > "$OUT/fpc.log" 2>&1 \
   || { cat "$OUT/fpc.log"; exit 1; }

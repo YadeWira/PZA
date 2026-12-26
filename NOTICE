@@ -26,6 +26,15 @@ contributors, the zlib license) and zopfli (Google, Apache 2.0); their notices a
 vendor/ppa/zpaql/deflate.zl is PPA's port of the same zlib 1.3 choices
 (ppazlib.pas) to zpaqlc's language, for the zpaq-std codec's decoder.
 
+Image codecs
+------------
+
+The JPEG and PNG images inside a file go through vendor/pja/pas (PJA's
+codec) and vendor/ppa/pas (PPA's), faithful copies by the same author under
+the same MIT license; their third-party notes (libjpeg, CharLS and others)
+are in vendor/pja/NOTICE and vendor/ppa/NOTICE. This software is based in
+part on the work of the Independent JPEG Group.
+
 ZPAQL compiler
 --------------
 

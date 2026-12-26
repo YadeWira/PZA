@@ -53,12 +53,14 @@ done
 A=; case "$CC $($CC -dumpmachine 2>/dev/null)" in *-m32*|*i686*|*i386*|*i586*) A="-march=i686" ;; esac
 # shellcheck disable=SC2086
 sh "$PAS/build_c.sh" "$OUT/c" $PIC $A
-VP=$(dirname "$PAS")/vendor/ppa/pas
+# shellcheck disable=SC2086
+sh "$PAS/build_imgc.sh" "$OUT/c" $PIC $A
+VP=$(dirname "$PAS")/vendor/ppa/pas; VJ=$(dirname "$PAS")/vendor/pja/pas
 CG=; [ -n "$PIC" ] && CG=-Cg
 echo "units from $PAS, objects in $OUT/c"
 # MSYS would take "-Fud:/..." for a list of paths (the colon) and rewrite
 # it: no conversion for FreePascal's arguments
 # shellcheck disable=SC2086
-MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' $FPC -B -O3 -dPZA_FAST -dPPA_FAST $CG $LDN -Fu"$PAS" -Fi"$PAS" -Fu"$VP" -Fi"$VP" -Fo"$OUT/c" -FU"$OUT/u" -o"$OUT/pza.$EXT" "$HERE/pzalib.pas" \
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' $FPC -B -O3 -dPZA_FAST -dPPA_FAST -dPJA_FAST $CG $LDN -Fu"$PAS" -Fi"$PAS" -Fu"$VP" -Fi"$VP" -Fu"$VJ" -Fi"$VJ" -Fo"$OUT/c" -FU"$OUT/u" -o"$OUT/pza.$EXT" "$HERE/pzalib.pas" \
   > "$OUT/fpc.log" 2>&1 || { cat "$OUT/fpc.log"; exit 1; }
 echo "$OUT/pza.$EXT"

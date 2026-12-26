@@ -66,6 +66,8 @@ one block at a time, takes the least. `a` leaves as they are in the `.pza`:
 - the streams that do not fit in what it opens of a file: 256 MiB plus 16
   times the file's size, 2 GiB at most, so that a small zip that holds
   gigabytes does not take all the memory the machine has;
+- images of more than 256 MiB, or whose pixels take more than 64 MiB plus
+  64 times the image's size;
 - streams cut into very many tiny blocks: more than one every 3 bytes, or,
   in large streams, every 10.
 

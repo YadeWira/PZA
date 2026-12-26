@@ -39,6 +39,8 @@ echo "every sample back"
 # what earlier builds wrote keeps opening (doc/STABILITY.md): each file
 # verified against the size and BLAKE3 it carries
 last "$OUT/pza" t tests/compat/*/*.pza
+# the images in a zip: eight taken (one of them a repeat), the cut ones not
+"$OUT/pza" info tests/samples/images.zip | grep -q ', 8 images' || { "$OUT/pza" info tests/samples/images.zip | tail -1; echo 'FAIL: images.zip'; exit 1; }
 # the reader without memory agrees with the parser
 "$OUT/tests/test_skim" vendor/ppa/tests/recipes/*.zlib
 # made to take memory: a zip of 300 MB of zeros (more than PZA opens for its
@@ -146,7 +148,7 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 # shellcheck disable=SC2086
 ${CC:-cc} -O2 -Ipas/lib pas/lib/test_lib.c -o "$OUT/lib/test_lib$EXE" "$LIBF" $RP
-LIBSET="tests/samples/mixed.zip tests/samples/text.zlib tests/samples/two.gz"
+LIBSET="tests/samples/mixed.zip tests/samples/images.zip tests/samples/text.zlib tests/samples/two.gz"
 # shellcheck disable=SC2086
 PZA_FILTER_OUT="$D/samples.pzaf" PZA_FILTER_IN=tests/compat/filter1/samples.pzaf "$OUT/lib/test_lib$EXE" $LIBSET > "$OUT/lib/test.txt" \
   || { cat "$OUT/lib/test.txt"; echo "FAIL: libpza's test"; exit 1; }

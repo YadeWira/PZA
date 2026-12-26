@@ -108,7 +108,7 @@ static void one_file(const char *name, const buf_t *f) {
   }
   memcpy(d, c, cn); d[4] = 2;
   check(pza_decompress(d, cn, &b, &bn, 0, 1) == PZA_E_VERSION, "a later format", name);
-  memcpy(d, c, cn); d[30] = 2;
+  memcpy(d, c, cn); d[30] = 3;
   check(pza_decompress(d, cn, &b, &bn, 0, 1) == PZA_E_VERSION, "a later codec version", name);
   free(d);
   pza_free(c);

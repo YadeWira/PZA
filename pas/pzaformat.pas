@@ -24,7 +24,7 @@ unit pzaformat;
 
 interface
 
-uses SysUtils, pzablake3, pzacodec, pzazpaq;
+uses SysUtils, pzablake3, pzacodec, pzaimage, pzazpaq;
 
 const
   PZA_FORMAT = 1;

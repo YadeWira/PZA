@@ -1,7 +1,8 @@
-# PPA 0.9.3: the deflate engine, vendored
+# PPA 0.9.3: the deflate engine and the PNG codec, vendored
 
 PPA (https://github.com/YadeWira/PPA), tag `v0.9.3`, commit `c75474a`:
-only the deflate engine (doc/PREFLATE.md of PPA, here as `PREFLATE.md`),
+the deflate engine (doc/PREFLATE.md of PPA, here as `PREFLATE.md`) and the
+PNG codec,
 copied as it is, not renamed, so that PPA's fixes come over as a clean
 diff. MIT (`LICENSE`); `NOTICE` has the third-party notes (zlib,
 miniz, libdeflate, zlib-ng, zopfli, preflate's ideas).
@@ -12,14 +13,19 @@ miniz, libdeflate, zlib-ng, zopfli, preflate's ideas).
   ppaminizc.c ppaldfc.c ppazngc.c ppazopc.c ppamemc.c`,
   `ppazngmangle.h`) and PPA's `build_c.sh`
   (PZA builds these objects with the same flags, from `pas/build_c.sh`).
+- `pas/` too: ppacodec, PPA's codec stream, for the PNG images inside a
+  file (`pas/pzaimage.pas`), and what it uses more (ppapng, ppapixels,
+  ppamodel, ppafast, ppastatic, ppastage, ppacpu; `ppapixc.c ppamodelc.c
+  ppafastc.c ppastaticc.c`, built by `pas/build_imgc.sh`). It uses PJA's
+  units for a JNG's JPEG: `vendor/pja/pas`, one copy for both.
 - `vendor/libdeflate`, `vendor/zlib-ng`, `vendor/zopfli`: as PPA vendors them.
 - `tests/recipes`: the recipes' golden vectors.
 - `zpaql/deflate.zl` (PPA's `pas/plugin/zpaql/deflate.zl`): zlib's deflate
   (kind 0) in zpaqlc's language, which PZA's zpaq-std codec compiles into
   its ZPAQL decoder (with PJA's zpaqlc, `vendor/pja`).
 
-Not taken: ppadeflctx (what is behind libppa's `ppa_deflate_*`) uses
-ppacodec and so the whole PNG codec; PZA does its own over ppapreflate.
+Not taken: ppadeflctx (what is behind libppa's `ppa_deflate_*`); PZA does
+its own over ppapreflate.
 
 Nothing here is edited. To update: copy the same files from a newer tag
 and change this file.

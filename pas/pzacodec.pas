@@ -18,7 +18,7 @@
       header that does not fit, the next local header's signature;
     - a zlib stream at the start of the file (a bare .zlib, a git object).
 
-  The payload (codec version 1):
+  The payload (codec version 1, or 2 when it has images):
     byte     codec version (CODEC_VERSION)
     byte     model of the data: MODEL_NONE, the data as they are;
              MODEL_ZPAQ, one zpaq block of them (pzazpaq: libzpaq's
@@ -30,6 +30,14 @@
       varint SEG_RAW: its length; SEG_DEFLATE: the length of the bytes it
              holds, the length of the stream (checked on rebuild), the
              length of its recipe, then the recipe
+    with codec version 2, the images taken out of the data (pzaimage):
+      varint number of images (at least 1)
+      per image: varint the data's bytes between the image before and this
+             one, byte its kind (IMG_SAME, IMG_JPEG, IMG_PNG), and
+             IMG_SAME: varint which earlier image it repeats (from 0);
+             else varint its size, varint the length of its stream
+      the images' streams, one after another: IMG_JPEG, PJA's codec
+             stream; IMG_PNG, PPA's
     with MODEL_ZPAQ_BLOCKS:
       varint number of blocks (at least 2)
       per block: varint the data's bytes in it (at least 1), varint the
@@ -37,15 +45,17 @@
     the data: the raw segments' bytes, one after another, then the
     deflate segments' bytes (what they inflate to), one after another;
     through the model (with MODEL_ZPAQ_BLOCKS, the zpaq blocks one after
-    another)
+    another); with codec version 2, without the images. The segments'
+    lengths count the images' bytes
   The encoder cuts data longer than ZPAQ_BLOCK (4 times that at
   ZLEVEL_BEST) into the fewest blocks of at most that many bytes, of sizes as even as can be (the first ones a
   byte longer): a cut that depends on the data's length alone, so that the
   payload is the same on every machine, whatever its threads. The blocks
   are coded and decoded at once on CodecThreads threads.
   Varints: 7 bits a byte, low first, at most 9 bytes (63 bits).
-  The types 2 to 255 are reserved: a file inside a stream given to a
-  sibling (a JPEG to PJA, a PNG to PPA), and other compressions. }
+  A file with no image taken is written as version 1, which 0.1.0 reads.
+  The segment types 2 to 255 are reserved for other compressions, the
+  image kinds 3 to 255 for other siblings. }
 unit pzacodec;
 
 {$I pza.inc}
@@ -57,7 +67,8 @@ interface
 uses SysUtils, pzadefl, pzazpaq, pzapar;
 
 const
-  CODEC_VERSION = 1;
+  { what this PZA reads up to; written: 1, or 2 with images }
+  CODEC_VERSION = 2;
   MODEL_NONE = 0;
   MODEL_ZPAQ = 1;
   MODEL_ZPAQ_BLOCKS = 2;
@@ -83,7 +94,25 @@ type
     PlainBytes: QWord;           { what they inflate to }
     RecipeBytes: QWord;
     RawBytes: QWord;             { kept as they are }
+    Images: SizeInt;             { taken out of the streams' and the raw bytes }
+    ImageBytes, ImageStreams: QWord;   { their size, and coded }
   end;
+
+const
+  IMG_SAME = 0;
+  IMG_JPEG = 1;
+  IMG_PNG = 2;
+
+type
+  TImageRec = record
+    gap: SizeInt;                { the data before it, from the image before }
+    kind: Byte;
+    size: SizeInt;
+    same: SizeInt;               { IMG_SAME: the earlier image }
+    stream: TBytes;
+  end;
+  TImageRecs = array of TImageRec;
+  TImageBack = (ibOk, ibDamaged, ibLater);
 
   ECodec = class(Exception);
   { written by a later PZA }
@@ -101,6 +130,11 @@ type
   TCodecSegs = array of TCodecSeg;
 
 var
+  { pzaimage's, in a program that uses it. ImagesTake takes the images out
+    of data, whose segments end at ends; ImageBack gives one back. nil: no
+    image is looked for, and a payload with images is a later PZA's }
+  ImagesTake: function(var data: TBytes; const ends: array of SizeInt; level, threads: Integer): TImageRecs = nil;
+  ImageBack: function(kind: Byte; const stream: TBytes; size: SizeInt; threads: Integer; out img: TBytes): TImageBack = nil;
   { the threads a file's zpaq blocks are coded on: set before any work
     (pza's -th), read only after; the payload does not depend on it }
   CodecThreads: Integer = 1;
@@ -452,7 +486,7 @@ end;
 
 function CodecEncode(const a: TBytes; out payload: TBytes; out st: TCodecStats;
   level: Integer): Boolean;
-var segs: TCodecSegs; o, dt: TOut; i, nb, at, bsize: SizeInt; blk: TBytes; bs: TBlocks; plens: array of SizeInt;
+var segs: TCodecSegs; o, dt: TOut; i, nb, at, bsize: SizeInt; blk: TBytes; bs: TBlocks; plens, ends: array of SizeInt; imgs: TImageRecs;
 begin
   payload := nil;
   CodecSegments(a, segs, st, level = ZLEVEL_BEST);
@@ -467,20 +501,30 @@ begin
     if segs[i].kind = SEG_RAW then Inc(at, segs[i].len)
     else begin plens[i] := Length(segs[i].plain); Inc(at, plens[i]); end;
   SetLength(dt.b, at);
+  SetLength(ends, Length(segs)); nb := 0;
   for i := 0 to High(segs) do
-    if segs[i].kind = SEG_RAW then dt.Bytes(a, segs[i].pos, segs[i].len);
+    if segs[i].kind = SEG_RAW then begin
+      dt.Bytes(a, segs[i].pos, segs[i].len);
+      ends[nb] := dt.n; Inc(nb);
+    end;
   for i := 0 to High(segs) do
     if segs[i].kind = SEG_DEFLATE then begin
       dt.Bytes(segs[i].plain, 0, plens[i]);
       segs[i].plain := nil;
+      ends[nb] := dt.n; Inc(nb);
     end;
+  imgs := nil;
+  if (ImagesTake <> nil) and (level <> 0) then begin
+    imgs := ImagesTake(dt.b, ends, level, BlockThreads);
+    dt.n := Length(dt.b);
+  end;
   nb := 1;
   if (level <> 0) and (CodecBlock > 0) then begin
     bsize := CodecBlock;
     if level = ZLEVEL_BEST then bsize := 4 * CodecBlock;
     nb := (dt.n + bsize - 1) div bsize;
   end;
-  o.Byte1(CODEC_VERSION);
+  if imgs = nil then o.Byte1(1) else o.Byte1(2);
   if level = 0 then o.Byte1(MODEL_NONE)
   else if nb <= 1 then o.Byte1(MODEL_ZPAQ)
   else o.Byte1(MODEL_ZPAQ_BLOCKS);
@@ -496,6 +540,25 @@ begin
         o.Bytes(recipe, 0, Length(recipe));
       end;
     end;
+  if imgs <> nil then begin
+    st.Images := Length(imgs);
+    o.VarInt(Length(imgs));
+    for i := 0 to High(imgs) do begin
+      o.VarInt(imgs[i].gap);
+      o.Byte1(imgs[i].kind);
+      if imgs[i].kind = IMG_SAME then o.VarInt(imgs[i].same)
+      else begin
+        o.VarInt(imgs[i].size);
+        o.VarInt(Length(imgs[i].stream));
+      end;
+      Inc(st.ImageBytes, imgs[i].size);
+      Inc(st.ImageStreams, Length(imgs[i].stream));
+    end;
+    for i := 0 to High(imgs) do begin
+      o.Bytes(imgs[i].stream, 0, Length(imgs[i].stream));
+      imgs[i].stream := nil;
+    end;
+  end;
   if level = 0 then o.Bytes(dt.b, 0, dt.n)
   else if nb <= 1 then begin
     blk := ZpaqCompress(ZpaqModelHeader(level, dt.b), dt.b);
@@ -570,21 +633,41 @@ begin
   Result := SizeInt(v);
 end;
 
+type
+  { a payload's images: what each thread of ParallelFor does }
+  TImagesBack = class
+    recs: TImageRecs;
+    imgs: array of TBytes;
+    inner: Integer;
+    procedure Decode(i: SizeInt);
+  end;
+
+procedure TImagesBack.Decode(i: SizeInt);
+begin
+  if recs[i].kind = IMG_SAME then Exit;
+  case ImageBack(recs[i].kind, recs[i].stream, recs[i].size, inner, imgs[i]) of
+    ibLater: raise ECodecLater.Create('an image''s stream of a later PZA');
+    ibDamaged: Damaged('an image''s stream');
+  end;
+  recs[i].stream := nil;
+end;
+
 function CodecDecode(const p: TBytes; cap: QWord; anyData: Boolean): TBytes;
 var r: TIn; nseg, i, outN, total, rawTotal, plainTotal, piece, pieceAt: SizeInt; model: Byte;
     kinds: array of Byte; lens, slen: array of SizeInt; recipes: array of TBytes;
     v: QWord; defl: TPzaDefl; plain, stream: TBytes; data: array of TBytes; nb, at, sumBlk: SizeInt; bs: TBlocks; blkLen: array of SizeInt;
+    ver, nimg, dataTotal, sumImg, inImg, gapLeft, imgAt: SizeInt; ib: TImagesBack; m: SizeInt;
   { a length of the data: at most what the model can give (its own bound
     is checked again by the decoder), and with MODEL_NONE what is left }
   function DataLen(limit: QWord): SizeInt;
   begin
     v := r.VarInt;
-    if (model = MODEL_NONE) and (v > QWord(Length(p) - r.pos)) then Damaged('a length past the end');
+    if (model = MODEL_NONE) and (ver = 1) and (v > QWord(Length(p) - r.pos)) then Damaged('a length past the end');
     if v > limit then Damaged('a length past the declared size');
     Result := SizeInt(v);
   end;
   { the next count bytes of the data; a piece goes as soon as it is used }
-  procedure Take(dst: PByte; count: SizeInt);
+  procedure TakeData(dst: PByte; count: SizeInt);
   var k: SizeInt;
   begin
     while count > 0 do begin
@@ -599,13 +682,40 @@ var r: TIn; nseg, i, outN, total, rawTotal, plainTotal, piece, pieceAt: SizeInt;
       end;
     end;
   end;
+  { the same with the images in their places }
+  procedure Take(dst: PByte; count: SizeInt);
+  var k: SizeInt;
+  begin
+    while (count > 0) and (inImg < nimg) do begin
+      if gapLeft > 0 then begin
+        k := gapLeft;
+        if k > count then k := count;
+        TakeData(dst, k);
+        Dec(gapLeft, k);
+      end else begin
+        k := Length(ib.imgs[inImg]) - imgAt;
+        if k > count then k := count;
+        Move(ib.imgs[inImg][imgAt], dst^, k);
+        Inc(imgAt, k);
+        if imgAt = Length(ib.imgs[inImg]) then begin
+          ib.imgs[inImg] := nil;
+          Inc(inImg); imgAt := 0;
+          if inImg < nimg then gapLeft := ib.recs[inImg].gap;
+        end;
+      end;
+      Inc(dst, k); Dec(count, k);
+    end;
+    TakeData(dst, count);
+  end;
 begin
   Result := nil;
   piece := 0; pieceAt := 0;
+  nimg := 0; inImg := 0; imgAt := 0; gapLeft := 0;
   r.b := p; r.pos := 0;
   v := r.Byte1;
-  if v > CODEC_VERSION then raise ECodecLater.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
-  if v <> CODEC_VERSION then Damaged('codec version');
+  if (v > CODEC_VERSION) or ((v = 2) and (ImageBack = nil)) then raise ECodecLater.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
+  if v = 0 then Damaged('codec version');
+  ver := SizeInt(v);
   model := r.Byte1;
   if not (model in [MODEL_NONE, MODEL_ZPAQ, MODEL_ZPAQ_BLOCKS]) then raise ECodecLater.Create('a model of a later PZA (' + IntToStr(model) + ')');
   v := r.VarInt;
@@ -640,23 +750,74 @@ begin
     Inc(total, slen[i]);
     { deflate gives at most 1032 bytes a byte: the data are bounded by the
       declared size }
-    if (model = MODEL_NONE) and ((rawTotal > Length(p)) or (plainTotal > Length(p))) then
+    if (model = MODEL_NONE) and (ver = 1) and ((rawTotal > Length(p)) or (plainTotal > Length(p))) then
       Damaged('a length past the end');
     if QWord(plainTotal) > 1033 * cap + 1024 then Damaged('more data than the streams can hold');
   end;
   if not anyData and (QWord(plainTotal) > CodecKeep(cap)) then
     raise ECodecLimit.Create('its streams hold ' + IntToStr(plainTotal) + ' bytes, more than this PZA writes for a file this size');
+  dataTotal := rawTotal + plainTotal;
+  ib := TImagesBack.Create;
+  try
+  if ver = 2 then begin
+    v := r.VarInt;
+    { each takes at least 3 bytes }
+    if (v = 0) or (v > QWord(Length(p) - r.pos) div 3) then Damaged('the number of images');
+    nimg := SizeInt(v);
+    SetLength(ib.recs, nimg); SetLength(ib.imgs, nimg); SetLength(blkLen, nimg);
+    sumImg := 0;
+    for i := 0 to nimg - 1 do
+      with ib.recs[i] do begin
+        v := r.VarInt;
+        if v > QWord(dataTotal) then Damaged('an image''s place');
+        gap := SizeInt(v);
+        kind := r.Byte1;
+        if kind = IMG_SAME then begin
+          v := r.VarInt;
+          if v >= QWord(i) then Damaged('an image''s repeat');
+          same := SizeInt(v);
+          size := ib.recs[same].size;
+        end else begin
+          if not (kind in [IMG_JPEG, IMG_PNG]) then raise ECodecLater.Create('an image of a later PZA (kind ' + IntToStr(kind) + ')');
+          v := r.VarInt;
+          if (v = 0) or (v > QWord(dataTotal)) then Damaged('an image''s size');
+          size := SizeInt(v);
+          v := r.VarInt;
+          if (v = 0) or (v >= QWord(size)) or (v > QWord(Length(p) - r.pos - sumImg)) then Damaged('an image''s length');
+          blkLen[i] := SizeInt(v);
+          Inc(sumImg, blkLen[i]);
+        end;
+        { what is left of the data after it }
+        if QWord(gap) + QWord(size) > QWord(dataTotal) then Damaged('the images'' sizes');
+        Dec(dataTotal, size);
+        Dec(dataTotal, gap);
+      end;
+    for i := 0 to nimg - 1 do Inc(dataTotal, ib.recs[i].gap);
+    if sumImg > Length(p) - r.pos then Damaged('the images'' lengths');
+    for i := 0 to nimg - 1 do
+      if ib.recs[i].kind <> IMG_SAME then begin
+        ib.recs[i].stream := Copy(p, r.pos, blkLen[i]);
+        Inc(r.pos, blkLen[i]);
+      end;
+    m := BlockThreads;
+    ib.inner := m div nimg;
+    if ib.inner < 1 then ib.inner := 1;
+    ParallelFor(nimg, m, @ib.Decode);
+    for i := 0 to nimg - 1 do
+      if ib.recs[i].kind = IMG_SAME then ib.imgs[i] := ib.imgs[ib.recs[i].same];
+    gapLeft := ib.recs[0].gap;
+  end;
   if model = MODEL_NONE then begin
-    if rawTotal + plainTotal <> Length(p) - r.pos then Damaged('the data''s length');
+    if dataTotal <> Length(p) - r.pos then Damaged('the data''s length');
     data := [p];
     pieceAt := r.pos;
   end else if model = MODEL_ZPAQ then begin
     try
-      data := [ZpaqDecompress(Copy(p, r.pos, Length(p) - r.pos), rawTotal + plainTotal, True)];
+      data := [ZpaqDecompress(Copy(p, r.pos, Length(p) - r.pos), dataTotal, True)];
     except
       on e: EZpaq do Damaged(e.Message);
     end;
-    if Length(data[0]) <> rawTotal + plainTotal then Damaged('the data''s length');
+    if Length(data[0]) <> dataTotal then Damaged('the data''s length');
   end else begin
     { the blocks: their data add up to the segments', their lengths to
       what is left of the payload }
@@ -669,7 +830,7 @@ begin
       at := 0; sumBlk := 0;
       for i := 0 to nb - 1 do begin
         v := r.VarInt;
-        if (v = 0) or (v > QWord(rawTotal + plainTotal - at)) then Damaged('a block''s data');
+        if (v = 0) or (v > QWord(dataTotal - at)) then Damaged('a block''s data');
         bs.starts[i] := at;
         bs.lens[i] := SizeInt(v);
         Inc(at, bs.lens[i]);
@@ -678,7 +839,7 @@ begin
         blkLen[i] := SizeInt(v);
         Inc(sumBlk, blkLen[i]);
       end;
-      if (at <> rawTotal + plainTotal) or (sumBlk <> Length(p) - r.pos) then Damaged('the blocks'' lengths');
+      if (at <> dataTotal) or (sumBlk <> Length(p) - r.pos) then Damaged('the blocks'' lengths');
       for i := 0 to nb - 1 do begin
         bs.blks[i] := Copy(p, r.pos, blkLen[i]);
         Inc(r.pos, blkLen[i]);
@@ -717,6 +878,9 @@ begin
       end;
   finally
     defl.Free;
+  end;
+  finally
+    ib.Free;
   end;
 end;
 
