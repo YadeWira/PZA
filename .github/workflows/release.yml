@@ -1,5 +1,6 @@
 # A release's binaries, built on each platform PZA supports (the same five
-# as CI): the pza command and the zpaq-std plugin (codec pza1), checked
+# as CI): the pza command, libpza (the C library and 7-Zip
+# plugin) and the zpaq-std plugin (codec pza1), checked
 # first by .github/test.sh, then packed and uploaded to the GitHub release of
 # the tag, which is made if it does not exist yet, with SHA256SUMS of every
 # file it then holds. macOS is supported in theory only: no files for it.
@@ -16,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'the tag to build, as v0.1.0; empty: a rehearsal, nothing published'
+        description: 'the tag to build, as v0.2.0; empty: a rehearsal, nothing published'
         required: false
         default: ''
 
@@ -45,7 +46,7 @@ jobs:
           ref: ${{ env.TAG }}
       - name: Install Free Pascal (Linux)
         if: runner.os == 'Linux' && matrix.platform != 'linux-x86'
-        run: sudo apt-get update && sudo apt-get install -y fpc clang
+        run: sudo apt-get update && sudo apt-get install -y fpc clang 7zip
       - name: Install the 32-bit Free Pascal (Linux x86)
         if: matrix.platform == 'linux-x86'
         run: |
@@ -84,8 +85,11 @@ jobs:
         run: |
           P=${{ matrix.platform }}
           case $P in windows-*) EXE=.exe ;; *) EXE= ;; esac
-          CLI=pza-$V-$P; ZSP=pza-$V-zpaqstd-$P
-          mkdir -p dist "$CLI" "$ZSP/codecs"
+          CLI=pza-$V-$P; ZSP=pza-$V-zpaqstd-$P; LIBP=pza-$V-lib-$P
+          case $P in windows-*) LIB=pza.dll ;; *) LIB=pza.so ;; esac
+          mkdir -p dist "$CLI" "$ZSP/codecs" "$LIBP"
+          # libpza: the C library and 7-Zip / 7-Zip-zstd plugin
+          cp build/ci/lib/$LIB pas/lib/pza.h doc/LIBRARY.md "$LIBP/"
           cp build/ci/pza$EXE README.md doc/CLI.md doc/STABILITY.md "$CLI/"
           # the zpaq-std plugin: codecs/pza.so (pza.dll, pza32.dll)
           case $P in
@@ -94,7 +98,7 @@ jobs:
             *) cp build/ci/plugin/pza.so "$ZSP/codecs/" ;;
           esac
           cp pas/plugin/README.md "$ZSP/"
-          for d in "$CLI" "$ZSP"; do
+          for d in "$CLI" "$ZSP" "$LIBP"; do
             cp LICENSE NOTICE "$d/"
             # the deflate engine is PPA's, with the encoders it carries
             cp vendor/ppa/LICENSE "$d/LICENSE-PPA"
@@ -103,12 +107,17 @@ jobs:
             cp vendor/ppa/vendor/zopfli/COPYING "$d/LICENSE-zopfli"
             cp vendor/ppa/vendor/zlib-ng/LICENSE.md "$d/LICENSE-zlib-ng.md"
           done
-          for d in "$CLI" "$ZSP"; do
+          for d in "$CLI" "$ZSP" "$LIBP"; do
             case $P in
               windows-*) 7z a -tzip -bso0 "dist/$d.zip" "$d" ;;
               *) tar --owner=0 --group=0 -czf "dist/$d.tar.gz" "$d" ;;
             esac
           done
+          # what zpaq-std vendors: the plugin's sources, which build by themselves
+          if [ "$P" = linux-x64 ]; then
+            bash tools/zpaqstd_tarball.sh dist HEAD
+            rm dist/*-zpaqstd.tar.gz.sha256      # SHA256SUMS has it
+          fi
           ls -l dist
       - uses: actions/upload-artifact@v4
         with:

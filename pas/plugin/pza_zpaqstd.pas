@@ -47,6 +47,8 @@ const
   ZS_ERR_MEMORY = -2;
   ZS_QUERY_ZPAQL_ARGS = 2;
   ZS_QUERY_SEGMENTS = 3;
+  ZS_QUERY_WEIGHT = 4;
+  ZS_QUERY_GROUP_WEIGHT = 5;
   ZS_DATA_ZPAQL = 2;
   ZS_DATA_INFO = 3;
   ZS_DATA_ZPAQL_ARGS = 4;
@@ -54,6 +56,9 @@ const
     this, refuse }
   MAX_BLOCK = SizeUInt(1) shl 30;
   PZA1_LEVEL = 1;
+  { the most a block's files may hold inflated, together: a zpaq without
+    the plugin extracts a block on one thread, at the model's speed }
+  PZA1_GROUP_WEIGHT = 64 shl 20;
 
 type
   {$packrecords c}
@@ -94,7 +99,7 @@ function CodecBound(n: SizeUInt; level: LongInt): SizeUInt; cdecl;
 begin
   if n > MAX_BLOCK then Exit(0);
   Result := 16 * n + 1048576;
-  if Result > P1_MAX_STREAM then Result := P1_MAX_STREAM;
+  if Result > P1_MAX_WRITTEN then Result := P1_MAX_WRITTEN;
 end;
 
 function CodecCompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; level: LongInt): Int64; cdecl;
@@ -128,12 +133,48 @@ begin
   end;
 end;
 
+{ A file's weight: about what it holds inflated, by the sizes it declares
+  (gzip's ISIZE, zip's central directory; 4 times a zlib file), and never
+  more than its stream can be. A size that lies costs a smaller or larger
+  group, nothing else. }
+function Weight(p: PByte; n: SizeUInt): Int64;
+var i: SizeUInt; w, most: QWord;
+
+  function U32(at: SizeUInt): QWord;
+  begin
+    Result := QWord(p[at]) or (QWord(p[at + 1]) shl 8) or (QWord(p[at + 2]) shl 16) or (QWord(p[at + 3]) shl 24);
+  end;
+
+begin
+  w := n; most := CodecBound(n, PZA1_LEVEL);
+  if n >= 18 then
+    if (p[0] = $1F) and (p[1] = $8B) then w := w + U32(n - 4)
+    else if (p[0] = $50) and (p[1] = $4B) then begin
+      i := 0;
+      while (i + 46 <= n) and (w < most) do
+        if (p[i] = $50) and (p[i + 1] = $4B) and (p[i + 2] = 1) and (p[i + 3] = 2) then begin
+          if (p[i + 10] = 8) and (p[i + 11] = 0) then w := w + U32(i + 24);
+          Inc(i, 46);
+        end else
+          Inc(i);
+    end else
+      w := 4 * w;
+  if w > most then w := most;
+  Result := w;
+end;
+
 { query(ZS_QUERY_ZPAQL_ARGS): for compress()'s output, $3 | $4 << 8 | $5 <<
-  16, or negative; query(ZS_QUERY_SEGMENTS): 1, several files a block }
+  16, or negative; query(ZS_QUERY_SEGMENTS): 1, several files a block;
+  query(ZS_QUERY_WEIGHT) and query(ZS_QUERY_GROUP_WEIGHT): above }
 function CodecQuery(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
 begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
+  if what = ZS_QUERY_GROUP_WEIGHT then Exit(PZA1_GROUP_WEIGHT);
+  if what = ZS_QUERY_WEIGHT then begin
+    if (src = nil) or (n = 0) or (n > MAX_BLOCK) then Exit(0);
+    Exit(Weight(src, n));
+  end;
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) or (src = nil) then Exit;
   try
     Result := Pza1Args(Bytes(src, n));
@@ -183,7 +224,9 @@ const
     'notes=lossless: the original rebuilt byte for byte (its deflate streams written again with their ' +
     'zlib parameters, PPA''s deflate.zl); ZPAQL: zpaq -m5''s text model, comp 9 16 $3 $4 25 ' +
     '(PCOMP''s H and M and the MATCH from the query)'#10 +
-    'fallback_m=4,5,1'#10;
+    'status=experimental'#10 +
+    'fallback_ma=uflzma2:11,flzma2:10,zstd:19,deflate:12,lzma:9'#10 +
+    'fallback_m=4,5,3,1,2'#10;
 
 function CodecData(what: LongInt; size: PSizeUInt): Pointer; cdecl;
 begin

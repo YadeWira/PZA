@@ -10,7 +10,7 @@ number in the file, and the reader keeps the old one.
 From 0.9.0 every format below is fixed.
 
 What may always change: speed, the encoder's choices, and the streams PZA
-takes (more, never fewer). For the same file a later release may write
+takes (more, never fewer, but for limits on memory). For the same file a later release may write
 other bytes, in a format every later release reads.
 
 A release that meets a version it does not know refuses the file and says
@@ -58,7 +58,18 @@ family's zpaq-std codecs are: its stream (`pas/pzapza1.pas`) and its ZPAQL
 decoder (`pas/plugin/pza1zpaql.inc`) stay byte for byte, because every
 block of a zpaq archive carries the decoder that reads it. A better model,
 or streams of other encoders, is a new codec name; `pza1` stays in the
-plugin. Any zpaq extracts its blocks without the plugin.
+plugin. Any zpaq extracts its blocks without the plugin. What an encoder
+keeps may change: since 0.2.0 at most 256 MiB of what a file holds.
+
+## libpza's filter stream
+
+`doc/LIBRARY.md`, "The stream", what the 7-Zip method `PZA1` (`03 7F 80`)
+writes. Its version byte, its records' tags and its recipes follow the same
+rule: what a published release writes is read by every later one; what is
+not known is refused as `PZA_E_VERSION` ("Unsupported Method" in 7-Zip). A
+stream that changes after its first release, 0.2.0, takes the next method name and
+ID (`PZA2`, `03 7F 81`). `tests/compat/filter1/` holds one of version 1,
+which `.github/test.sh` decodes on every platform.
 
 ## The command line
 

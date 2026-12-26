@@ -149,9 +149,16 @@ which takes the others too, gets that set to 27.23%.
 
 ## In 7-Zip and zpaq-std
 
-**7-Zip**: not yet. libpza, a 7-Zip codec (`-m0=PZA -m1=LZMA2`, method
-IDs `03 7F 8x`), comes after the command, as in the rest of the family
-([details][wLib]).
+**7-Zip** and 7-Zip-zstd: libpza (`pza.dll` or `pza.so`, in the
+release's `lib` archives) goes in the `Codecs` folder, and its method `PZA1` first in the
+chain; it opens the deflate streams, and LZMA2 or zstd compresses what they
+hold. Extracting needs it too ([doc/LIBRARY.md](doc/LIBRARY.md)):
+
+```sh
+7z a -mf=off -m0=PZA1 -m1=LZMA2 site.7z site/
+```
+
+The same file is a C library (`pas/lib/pza.h`).
 
 **[zpaq-std](https://github.com/YadeWira/zpaq-std)** loads PZA's plugin
 (`pza.so`, `pza.dll` or `pza32.dll` in its `codecs` folder; each release
@@ -213,7 +220,6 @@ libzpaq's (public domain). See `NOTICE` for these and other credits.
 [wHandles]: https://github.com/YadeWira/PZA/wiki/What-PZA-handles
 [wInstall]: https://github.com/YadeWira/PZA/wiki/Installing
 [wPlat]: https://github.com/YadeWira/PZA/wiki/Platforms
-[wLib]: https://github.com/YadeWira/PZA/wiki/Library-and-7-Zip
 [wPlugin]: https://github.com/YadeWira/PZA/wiki/The-zpaq-std-plugin
 [wBuild]: https://github.com/YadeWira/PZA/wiki/Building
 [wHow]: https://github.com/YadeWira/PZA/wiki/How-it-works

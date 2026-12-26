@@ -36,6 +36,9 @@ const
 type
   { a damaged or foreign .pza }
   EPdaFormat = class(Exception);
+  { written by a later PZA: a format, a codec version, a model or a recipe
+    this one does not know }
+  EPdaLater = class(EPdaFormat);
 
   { What the coder saw: pzacodec's, and the bytes of a file stored whole }
   TPdaStats = record
@@ -111,13 +114,14 @@ function PdaDecodeData(const c: TBytes; cap: QWord): TBytes;
 begin
   if not PdaIsPda(c) then raise EPdaFormat.Create('not a .pza file');
   if c[4] <> PZA_FORMAT then
-    raise EPdaFormat.Create('a .pza of format ' + IntToStr(c[4]) + ', which this version does not read (it reads ' +
+    raise EPdaLater.Create('a .pza of format ' + IntToStr(c[4]) + ', which this version does not read (it reads ' +
                             IntToStr(PZA_FORMAT) + ')');
   if (c[5] and not PZA_FLAG_STORED) <> 0 then raise EPdaFormat.Create('damaged header (flags)');
   if (c[5] and PZA_FLAG_STORED) = 0 then begin
     try
       Result := CodecDecode(Copy(c, PZA_HEADER, Length(c) - PZA_HEADER), cap);
     except
+      on e: ECodecLater do raise EPdaLater.Create(e.Message);
       on e: ECodec do raise EPdaFormat.Create(e.Message);
     end;
     Exit;

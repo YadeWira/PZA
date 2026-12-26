@@ -45,7 +45,7 @@ var
   bad: Integer = 0;
 
 procedure One(const name: string; const a: TBytes);
-var s, back: TBytes; st: TCodecStats; args: Int64;
+var s, less, back: TBytes; st, st2: TCodecStats; args: Int64; k, room: SizeInt;
 begin
   if not Pza1Encode(a, s, st) then begin
     Writeln(name, ': not taken (', st.Streams, ' streams)');
@@ -57,6 +57,16 @@ begin
     Writeln('FAIL ', name, ': does not come back');
     Inc(bad);
     Exit;
+  end;
+  { with less room: not taken, or a stream that keeps to it and comes back }
+  for k := 0 to 4 do begin
+    room := Length(s) - 1 - k * (Length(s) div 5);
+    if not Pza1Encode(a, less, st2, room) then Continue;
+    if (Length(less) > room) or not Same(Pza1Decode(less, Length(a)), a) then begin
+      Writeln('FAIL ', name, ': with room for ', room, ' bytes');
+      Inc(bad);
+      Exit;
+    end;
   end;
   Writeln(name, ': ', Length(a), ' -> ', Length(s), ' (', st.Streams, ' streams), args ',
     args and 255, ' ', (args shr 8) and 255, ' ', (args shr 16) and 255);

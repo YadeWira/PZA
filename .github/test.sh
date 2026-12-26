@@ -2,7 +2,8 @@
 # What CI runs on every platform: build (FPC from $FPC), the unit tests,
 # the command line's checks, the selftest, the round trip of every sample,
 # and hash.txt: the SHA-256 of every sample's .pza, which must be the same
-# everywhere. (Adapted from POA's .github/test.sh; libpza comes later.)
+# everywhere; and libpza (pas/lib: its C test, and 7-Zip with the plugin
+# where there is one). (Adapted from POA's and PEA's .github/test.sh.)
 set -eu
 # the same order of files everywhere (the globs sort by the locale)
 LC_ALL=C; export LC_ALL
@@ -66,6 +67,80 @@ python3 tools/pza1_vm.py $VM
 # zpaq-std's plugin builds
 P=$(sh pas/plugin/build.sh "$OUT/plugin") || { echo "$P"; echo "FAIL: the zpaq-std plugin did not build"; exit 1; }
 echo "plugin: $(basename "$P")"
+# and by itself, from the tarball zpaq-std vendors, at the commit under test
+if [ "$(uname -s)" = Linux ] && git cat-file -e HEAD:pas/plugin/VENDOR.md 2> /dev/null; then
+  rm -rf "$OUT/tarball"; mkdir -p "$OUT/tarball"
+  bash tools/zpaqstd_tarball.sh "$OUT/tarball" HEAD > /dev/null
+  (cd "$OUT/tarball" && tar xzf pza-*-zpaqstd.tar.gz && cd pza-*-zpaqstd/ && sha256sum -c --quiet SHA256SUMS \
+    && PZA_COMMIT=tarball sh pas/plugin/build.sh out > ../log 2>&1) \
+    || { cat "$OUT/tarball/log"; echo "FAIL: the plugin does not build from its tarball"; exit 1; }
+  echo "plugin: builds from its tarball"
+fi
+echo "== libpza"
+# a C compiler given by its full path (MSYS2's MinGW-w64 gcc on Windows)
+# needs its own folder on PATH for its DLLs and its cc1/as; without it, it
+# fails without a word (from PJA's test.sh)
+case ${CC:-} in /*) PATH=$(dirname "$CC"):$PATH; export PATH ;; esac
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) EXE=.exe ;; *) EXE= ;; esac
+FPC=${FPC:-fpc}
+sh pas/lib/build.sh "$OUT/lib" > "$OUT/lib.log" 2>&1 || { cat "$OUT/lib.log"; echo "FAIL: libpza did not build"; exit 1; }
+LIBF=$(tail -1 "$OUT/lib.log")
+# its C objects call no library either (the DLL has no C runtime)
+# (pzafilter_*: the Pascal side's, which pza7z.o calls)
+# (the 32-bit PIC objects name the GOT, which the linker makes: not a library)
+if [ "$(uname -s)" = Linux ] && command -v nm > /dev/null; then
+  nm "$OUT"/lib/c/*.o | awk '$2 ~ /^[TDBR]$/ {print $3}' | sort -u > "$OUT/lib/defined.txt"
+  nm -u "$OUT"/lib/c/*.o | awk 'NF {print $NF}' | grep -v ':$' | grep -vx -e '_GLOBAL_OFFSET_TABLE_' -e 'pzafilter_[a-z]*' | sort -u | comm -23 - "$OUT/lib/defined.txt" > "$OUT/lib/undefined.txt"
+  if [ -s "$OUT/lib/undefined.txt" ]; then cat "$OUT/lib/undefined.txt"; echo "FAIL: libpza's C objects need a library"; exit 1; fi
+fi
+# the test finds the library by its rpath alone (no DYLD_LIBRARY_PATH: on
+# macOS the install name a program records is @rpath/pza.dylib, not the
+# path the library was built at)
+RP=; case "$(uname -s)" in Linux) RP="-pthread -Wl,-rpath,$(dirname "$LIBF")" ;; Darwin) RP="-Wl,-rpath,$(dirname "$LIBF")" ;; esac
+if [ "$(uname -s)" = Darwin ]; then
+  ID=$(otool -D "$LIBF" | tail -1)
+  [ "$ID" = "@rpath/pza.dylib" ] || { echo "FAIL: libpza's install name is $ID"; exit 1; }
+fi
+# shellcheck disable=SC2086
+${CC:-cc} -O2 -Ipas/lib pas/lib/test_lib.c -o "$OUT/lib/test_lib$EXE" "$LIBF" $RP
+LIBSET="tests/samples/mixed.zip tests/samples/text.zlib tests/samples/two.gz"
+# shellcheck disable=SC2086
+PZA_FILTER_OUT="$D/samples.pzaf" PZA_FILTER_IN=tests/compat/filter1/samples.pzaf "$OUT/lib/test_lib$EXE" $LIBSET > "$OUT/lib/test.txt" \
+  || { cat "$OUT/lib/test.txt"; echo "FAIL: libpza's test"; exit 1; }
+tail -3 "$OUT/lib/test.txt"
+# 7-Zip 23 or later (not p7zip, whose IUnknown differs): a copy with the
+# plugin in its Codecs folder (the same word size as the library), an
+# archive written and extracted. Linux: 7-Zip's package; Windows: the
+# 7-Zip installed (64-bit on the runners), and for a 32-bit library a
+# 32-bit 7-Zip in SEVEN32 if one is given
+case "$LIBF" in
+  *.dll) SEVEN="/c/Program Files/7-Zip"; SLIB=7z.dll
+    [ -f "$SEVEN/$SLIB" ] || { S=$(command -v 7z 2> /dev/null) && SEVEN=$(dirname "$S"); } || SEVEN= ;;
+  *.so) SEVEN=/usr/lib/7zip; SLIB=7z.so ;;
+  *) SEVEN=; SLIB= ;;
+esac
+case "${CC:-} $FPC" in *-m32*|*i386*) SEVEN=${SEVEN32:-} ;; esac
+if [ -z "$SEVEN" ] || [ ! -f "$SEVEN/$SLIB" ] || [ ! -f "$SEVEN/7z$EXE" ]; then
+  echo "7-Zip: none of the library's word size here, not tried"
+else
+  Z="$OUT/7z"; rm -rf "$Z" "$OUT/7in" "$OUT/7x" "$OUT/a.7z"; mkdir -p "$Z/Codecs" "$OUT/7in" "$OUT/7x"
+  cp "$SEVEN/7z$EXE" "$SEVEN/$SLIB" "$Z/"
+  cp "$LIBF" "$Z/Codecs/"
+  cp tests/samples/* README.md "$OUT/7in/"
+  "$Z/7z$EXE" i | grep -q '37F80 PZA1' || { echo "FAIL: 7-Zip does not list PZA1 (37F80)"; exit 1; }
+  # a fresh folder and -y: 7-Zip asks before replacing a file, and waits for
+  # an answer that never comes; a hang is a failure anyway (timeout where
+  # there is one)
+  TO=; command -v timeout > /dev/null && TO="timeout 600"
+  # -mf=off: otherwise 7-Zip puts its own BCJ2 before PZA1 on executables
+  (cd "$OUT/7in" && $TO "../7z/7z$EXE" a -bso0 -bsp0 -mf=off -m0=PZA1 -m1=LZMA2 ../a.7z .) || { echo "FAIL: 7z a (exit $?)"; exit 1; }
+  "$Z/7z$EXE" l -slt "$OUT/a.7z" | grep -q '^Method = .*PZA1' || { echo "FAIL: the archive's method is not PZA1"; exit 1; }
+  $TO "$Z/7z$EXE" x -y -bso0 -bsp0 -o"$OUT/7x" "$OUT/a.7z" || { echo "FAIL: 7z x (exit $?)"; exit 1; }
+  for f in "$OUT"/7in/*; do
+    cmp -s "$f" "$OUT/7x/$(basename "$f")" || { echo "FAIL: 7-Zip: $(basename "$f") does not come back"; exit 1; }
+  done
+  echo "7-Zip with the PZA1 plugin: every file back, $(wc -c < "$OUT/a.7z" | tr -d ' ') bytes"
+fi
 # vendor/ppa's golden streams through the engine as PZA builds it: each
 # recipe's kind and size must be the same on every platform
 "$T/probe_deflate" vendor/ppa/tests/recipes/*.raw > "$OUT/probe.txt"

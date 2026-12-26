@@ -34,14 +34,19 @@ const
   { the most bytes a stream may hold: zpaq-std hands over files up to 64
     MB; the ZPAQL keeps the whole stream in M }
   P1_MAX_STREAM = QWord(1) shl 30;
+  { the most Pza1Encode writes: with the 4 bytes of size, M is at most
+    2^28 bytes, the memory (and the time, at the model's speed) any zpaq
+    needs to extract it. What does not fit stays as raw bytes. (0.1.0 wrote
+    up to P1_MAX_STREAM, which is still read.) }
+  P1_MAX_WRITTEN = QWord(1) shl 28 - 5;
 
 {$I plugin/pza1zpaql.inc}
 
-{ A file's pza1 stream, of at most budget bytes (and P1_MAX_STREAM): the
+{ A file's pza1 stream, of at most budget bytes (and P1_MAX_WRITTEN): the
   streams that would pass it go as raw bytes. False when it holds no
   stream of kind 0. st: what the segment search saw. }
 function Pza1Encode(const a: TBytes; out s: TBytes; out st: TCodecStats;
-  budget: QWord = P1_MAX_STREAM): Boolean;
+  budget: QWord = P1_MAX_WRITTEN): Boolean;
 
 { The file a pza1 stream gives; size is its exact size. Raises ECodec on a
   damaged stream. }
@@ -104,9 +109,12 @@ var segs: TCodecSegs; recs: array of TRec; nr, i, n: SizeInt; total: QWord;
 begin
   s := nil;
   Result := False;
-  if not CodecSegments(a, segs, st) then Exit;
+  if budget > P1_MAX_WRITTEN then budget := P1_MAX_WRITTEN;
+  if QWord(Length(a)) + P1_HEAD > budget then Exit;
+  { what it will not keep is not held in memory either: a small file may
+    hold gigabytes }
+  if not CodecSegments(a, segs, st, False, budget - QWord(Length(a)) - P1_HEAD) then Exit;
   recs := nil; nr := 0; any := False;
-  if budget > P1_MAX_STREAM then budget := P1_MAX_STREAM;
   { the file's bytes and a record a segment are a bound of the rest }
   total := QWord(Length(a)) + P1_HEAD + QWord(Length(segs)) * SEGREC;
   for i := 0 to High(segs) do

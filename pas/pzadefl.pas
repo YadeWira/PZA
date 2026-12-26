@@ -35,6 +35,10 @@ const
   { zopfli is tried on streams of at most this many bytes (its search and
     its rebuild run zopfli: about 0.2 MB/s), PPA's default level }
   ZOPFLI_MAX = 64 * 1024;
+  { and the most iterations the search tries (ppazopfli's TRIES_*). No PZA
+    writes a zopfli recipe past either; one read past them is refused, for
+    it could keep a processor busy for hours }
+  ZOPFLI_ITERATIONS = 100;
 
 type
   TStreamFraming = (sfRaw, sfZlib);
@@ -67,6 +71,9 @@ type
       (with its Adler-32 when zlib-framed and it is the right one). }
     function Analyze(const a: TBytes; start, n: SizeInt; framing: TStreamFraming;
       out plain, recipe: TBytes; out consumed: SizeInt): Boolean;
+    { Analyze for a stream already parsed: s its bytes, z what
+      ppapreflate.Parse gave for them (no tail); z.plain is what it holds }
+    function AnalyzeParsed(const s: TBytes; var z: TZStream; out recipe: TBytes): Boolean;
     { plain and a recipe of Analyze's -> the stream. False on a recipe this
       version does not read or that does not fit plain. }
     function Rebuild(const plain, recipe: TBytes; out stream: TBytes): Boolean;
@@ -138,8 +145,7 @@ end;
 
 function TPzaDefl.Analyze(const a: TBytes; start, n: SizeInt; framing: TStreamFraming;
   out plain, recipe: TBytes; out consumed: SizeInt): Boolean;
-var s, back, rb, c: TBytes; z: TZStream; res: TZResult; r: TDeflRecipe; df: TDeflFraming;
-    found, own: Boolean;
+var s: TBytes; z: TZStream; res: TZResult; df: TDeflFraming;
 begin
   plain := nil; recipe := nil; consumed := 0;
   Result := False;
@@ -156,6 +162,15 @@ begin
     SetLength(s, consumed);
     z.tail := nil;
   end;
+  Result := AnalyzeParsed(s, z, recipe);
+  if Result then plain := z.plain else consumed := 0;
+end;
+
+function TPzaDefl.AnalyzeParsed(const s: TBytes; var z: TZStream; out recipe: TBytes): Boolean;
+var back, rb, c: TBytes; r: TDeflRecipe; found, own: Boolean;
+begin
+  recipe := nil;
+  Result := False;
   r := Default(TDeflRecipe);
   back := nil;
   found := False;
@@ -192,10 +207,7 @@ begin
     if found then Inc(hits);
   end;
   if not found then begin
-    if FindRecipe(s, z, r, RECIPE_KIND_LAST, 1, ENC_LAST, ZOPFLI_MAX) <> dsOk then begin
-      consumed := 0;
-      Exit;
-    end;
+    if FindRecipe(s, z, r, RECIPE_KIND_LAST, 1, ENC_LAST, ZOPFLI_MAX) <> dsOk then Exit;
     { worth trying again: what costs one encode (zlib's parameters, miniz,
       libdeflate, zlib-ng) }
     if (r.kind = RECIPE_ZLIB) or
@@ -212,7 +224,6 @@ begin
   SetLength(recipe, Length(rb) + 1);
   recipe[0] := RecipeVer(r);
   Move(rb[0], recipe[1], Length(rb));
-  plain := z.plain;
   Result := True;
 end;
 
@@ -265,6 +276,8 @@ begin
   pos := 1;
   if ReadRecipe(recipe, pos, Length(plain), 0, r) <> rrOk then Exit;
   if (pos <> Length(recipe)) or (RecipeVer(r) <> recipe[0]) then Exit;
+  if (r.kind = RECIPE_ENCODER) and (r.encoder = ENC_ZOPFLI) and
+     ((r.zop.iterations > ZOPFLI_ITERATIONS) or (Length(plain) > ZOPFLI_MAX)) then Exit;
   Result := ppapreflate.Rebuild(plain, r, stream, 1, @scratch);
   TrimScratch;
   if not Result then stream := nil;

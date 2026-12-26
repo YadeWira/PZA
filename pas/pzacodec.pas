@@ -82,6 +82,8 @@ type
   end;
 
   ECodec = class(Exception);
+  { written by a later PZA }
+  ECodecLater = class(ECodec);
 
   { a segment of a file: SEG_RAW, the bytes a[pos .. pos+len); SEG_DEFLATE,
     the stream there, the bytes it holds and its recipe (pzadefl) }
@@ -96,14 +98,23 @@ var
   { the threads a file's zpaq blocks are coded on: set before any work
     (pza's -th), read only after; the payload does not depend on it }
   CodecThreads: Integer = 1;
+threadvar
+  { the same for the calls of one thread, when not 0 (libpza: each call has
+    its own) }
+  CallThreads: Integer;
+var
   { the most data bytes in a block the encoder cuts: ZPAQ_BLOCK; only the
     tests change it (test_format: blocks of a few KiB) }
   CodecBlock: SizeInt = ZPAQ_BLOCK;
 
 { A file's segments, in order, covering it all (the codecs' common part:
   this one's and zpaq-std's pza1). False when no stream was found. best
-  (pza a --best): every stream searched, no kind-3 hint (pzadefl). }
-function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats; best: Boolean = False): Boolean;
+  (pza a --best): every stream searched, no kind-3 hint (pzadefl).
+  keepZlib (pza1): only streams TPzaDefl.AsZlib takes are kept, and only
+  while the bytes they hold are not more than this in all, so that they are
+  never held in memory either; the rest is raw. -1: every stream, no limit. }
+function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats; best: Boolean = False;
+  keepZlib: SizeInt = -1): Boolean;
 
 { The payload for a file: its streams as recipes and their bytes, and
   every other byte as it is, all through the model; a file with no stream
@@ -128,6 +139,7 @@ type
     n: SizeInt;
     rawStart: SizeInt;           { the first byte not in a segment yet }
     defl: TPzaDefl;
+    room: SizeInt;               { CodecSegments' keepZlib, what is left of it }
     st: TCodecStats;
     procedure Add(const s: TSeg);
     { a[start..start+maxLen) may hold a stream at its start: when taken,
@@ -144,13 +156,24 @@ begin
 end;
 
 function TBuilder.TryAt(start, maxLen: SizeInt; framing: TStreamFraming): SizeInt;
-var s: TSeg; plain, recipe: TBytes; used: SizeInt;
+var s: TSeg; plain, recipe: TBytes; used: SizeInt; z: TZlibRecipe;
 begin
   Result := 0;
+  { a stream that holds more than there is room for is given up while it is
+    inflated }
+  if room >= 0 then defl.maxPlain := room;
   if (start < rawStart) or (maxLen <= 0) or (start > Length(a) - maxLen) then Exit;
   if not defl.Analyze(a, start, maxLen, framing, plain, recipe, used) then begin
     Inc(st.Refused);
     Exit;
+  end;
+  if room >= 0 then begin
+    { passed over, its bytes left for the raw segment }
+    if (Length(plain) = 0) or not TPzaDefl.AsZlib(plain, recipe, z) then begin
+      Inc(st.Refused);
+      Exit(used);
+    end;
+    Dec(room, Length(plain));
   end;
   if start > rawStart then begin
     s := Default(TSeg);
@@ -201,6 +224,12 @@ function Sig(const a: TBytes; p: SizeInt; b2, b3: Byte): Boolean; inline;
 begin
   Result := (p >= 0) and (p + 4 <= Length(a)) and (a[p] = $50) and (a[p + 1] = $4B) and
             (a[p + 2] = b2) and (a[p + 3] = b3);
+end;
+
+function BlockThreads: Integer;
+begin
+  Result := CallThreads;
+  if Result < 1 then Result := CodecThreads;
 end;
 
 { gzip members from p on: each member's deflate stream }
@@ -344,11 +373,14 @@ begin
   Inc(n, count);
 end;
 
-function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats; best: Boolean): Boolean;
+function CodecSegments(const a: TBytes; out segs: TCodecSegs; out st: TCodecStats; best: Boolean;
+  keepZlib: SizeInt): Boolean;
 var bd: TBuilder;
 begin
   bd := Default(TBuilder);
   bd.a := a;
+  bd.room := keepZlib;
+  if bd.room > MAX_PLAIN then bd.room := MAX_PLAIN;
   bd.defl := TPzaDefl.Create(MAX_PLAIN);
   bd.defl.corrHint := not best;
   try
@@ -444,7 +476,7 @@ begin
         if i < dt.n mod nb then Inc(bs.lens[i]);
         Inc(at, bs.lens[i]);
       end;
-      ParallelFor(nb, CodecThreads, @bs.Compress);
+      ParallelFor(nb, BlockThreads, @bs.Compress);
       o.VarInt(nb);
       for i := 0 to nb - 1 do begin
         o.VarInt(bs.lens[i]);
@@ -519,10 +551,10 @@ begin
   Result := nil;
   r.b := p; r.pos := 0;
   v := r.Byte1;
-  if v > CODEC_VERSION then raise ECodec.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
+  if v > CODEC_VERSION then raise ECodecLater.Create('a payload of a later PZA (codec version ' + IntToStr(v) + ')');
   if v <> CODEC_VERSION then Damaged('codec version');
   model := r.Byte1;
-  if not (model in [MODEL_NONE, MODEL_ZPAQ, MODEL_ZPAQ_BLOCKS]) then raise ECodec.Create('a model of a later PZA (' + IntToStr(model) + ')');
+  if not (model in [MODEL_NONE, MODEL_ZPAQ, MODEL_ZPAQ_BLOCKS]) then raise ECodecLater.Create('a model of a later PZA (' + IntToStr(model) + ')');
   v := r.VarInt;
   { every segment takes at least a byte of the payload }
   if v > QWord(Length(p)) then Damaged('too many segments');
@@ -546,7 +578,7 @@ begin
         recipes[i] := Copy(p, r.pos, r.Len);
         Inc(r.pos, Length(recipes[i]));
         if TPzaDefl.TooNew(recipes[i]) then
-          raise ECodec.Create('a recipe of a later PZA (version ' + IntToStr(recipes[i][0]) + ')');
+          raise ECodecLater.Create('a recipe of a later PZA (version ' + IntToStr(recipes[i][0]) + ')');
       end;
     else
       Damaged('segment type ' + IntToStr(kinds[i]));
@@ -596,7 +628,7 @@ begin
         Inc(r.pos, blkLen[i]);
       end;
       try
-        ParallelFor(nb, CodecThreads, @bs.Decompress);
+        ParallelFor(nb, BlockThreads, @bs.Decompress);
       except
         on e: EZpaq do Damaged(e.Message);
       end;
