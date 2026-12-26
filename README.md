@@ -109,8 +109,8 @@ PZA is the smallest on the zip family and on the source tarball, and
 never larger than packZIP (smaller on 59 of the 75 files). precomp is smaller on the
 gzip set and on the archives that hold JPEG, PNG or other archives,
 28 files against PZA's 40. These are 0.1.0's figures, which did not open
-the images inside; now it does (114 zip files of the sample corpus, half
-of them with images: 11.6% smaller than 0.2.1 with `--fast`), but not the
+the images inside; now it does (83 zip files of the sample corpus, half
+of them with images: 11.2% smaller than 0.2.1 with `--fast`), but not the
 archives inside an archive.
 PZA is by far the slowest: its model is zpaq `-m5`'s, it searches each
 stream's recipe, and it decodes its own output before writing.

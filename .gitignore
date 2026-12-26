@@ -8,6 +8,7 @@ credenciales.md
 handoff.md
 *.pza
 !tests/compat/*/*.pza
+!tests/bad/*.pza
 hash.txt
 # working notes in Spanish (the repo is in English)
 doc/PLAN.md
