@@ -114,7 +114,7 @@ jobs:
             esac
           done
           # what zpaq-std vendors: the plugin's sources, which build by themselves
-          if [ "$P" = linux-x64 ]; then
+          if [ "$P" = linux-x86_64 ]; then
             bash tools/zpaqstd_tarball.sh dist HEAD
             rm dist/*-zpaqstd.tar.gz.sha256      # SHA256SUMS has it
           fi
