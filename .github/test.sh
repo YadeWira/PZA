@@ -148,11 +148,15 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 # shellcheck disable=SC2086
 ${CC:-cc} -O2 -Ipas/lib pas/lib/test_lib.c -o "$OUT/lib/test_lib$EXE" "$LIBF" $RP
-LIBSET="tests/samples/mixed.zip tests/samples/images.zip tests/samples/text.zlib tests/samples/two.gz"
+LIBSET="tests/samples/mixed.zip tests/samples/text.zlib tests/samples/two.gz"
 # shellcheck disable=SC2086
 PZA_FILTER_OUT="$D/samples.pzaf" PZA_FILTER_IN=tests/compat/filter1/samples.pzaf "$OUT/lib/test_lib$EXE" $LIBSET > "$OUT/lib/test.txt" \
   || { cat "$OUT/lib/test.txt"; echo "FAIL: libpza's test"; exit 1; }
 tail -3 "$OUT/lib/test.txt"
+# and the images (apart: the stream of an earlier release holds the three above)
+"$OUT/lib/test_lib$EXE" tests/samples/images.zip > "$OUT/lib/test2.txt" \
+  || { cat "$OUT/lib/test2.txt"; echo "FAIL: libpza's test with images"; exit 1; }
+tail -1 "$OUT/lib/test2.txt"
 # 7-Zip 23 or later (not p7zip, whose IUnknown differs): a copy with the
 # plugin in its Codecs folder (the same word size as the library), an
 # archive written and extracted. Linux: 7-Zip's package; Windows: the

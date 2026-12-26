@@ -1,8 +1,9 @@
 { The JPEG and PNG images among a file's data, each through the codec of
   the sibling made for it: PJA's (vendor/pja) and PPA's (vendor/ppa). A
   program that uses this unit gives pzacodec its hooks: the pza command
-  and libpza do (pzaformat), the zpaq-std plugin does not (pza1 has no
-  images).
+  and libpza name it in their uses for that alone; the zpaq-std plugin does
+  not (pza1 has no images). Without it a .pza with images is refused as a
+  later PZA's.
 
   An image is found by its signature and by walking its markers or chunks
   to its end, inside one segment's bytes. It is taken only when its codec

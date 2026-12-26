@@ -19,7 +19,7 @@ library pza;
 
 uses
   {$ifdef unix}cthreads,{$endif}{$ifdef windows}pzaheap,{$endif}
-  SysUtils, pzaformat, pzacodec, pzasysinfo, pzafilter, pzareserve;
+  SysUtils, pzaformat, pzacodec, pzaimage, pzasysinfo, pzafilter, pzareserve;
 
 {$L pza7z.o}
 
