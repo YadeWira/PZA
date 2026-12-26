@@ -65,7 +65,7 @@ enum {
 /* Error codes may be added; a caller treats one it does not know as an
    error, as it treats PZA_E_DATA. */
 
-/* "pza 0.2.0" */
+/* "pza 0.2.1" */
 const char *PZA_CALL pza_version(void);
 
 /* A file -> a .pza, verified by decoding it back. Any file is tried (a

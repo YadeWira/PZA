@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'the tag to build, as v0.2.0; empty: a rehearsal, nothing published'
+        description: 'the tag to build, as v0.2.1; empty: a rehearsal, nothing published'
         required: false
         default: ''
 
