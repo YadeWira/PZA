@@ -181,6 +181,30 @@ tail -3 "$OUT/lib/test.txt"
 "$OUT/lib/test_lib$EXE" tests/samples/images.zip > "$OUT/lib/test2.txt" \
   || { cat "$OUT/lib/test2.txt"; echo "FAIL: libpza's test with images"; exit 1; }
 tail -1 "$OUT/lib/test2.txt"
+# with little memory left: an error, never the end of the host nor a damaged
+# heap (0.2.1's fail here): libpza and the zpaq-std plugin
+# (a 64-bit Python does not load the 32-bit library)
+if [ "$(uname -s)" = Linux ] && python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$LIBF" 2> /dev/null; then
+  LM=
+  for l in "$LIBF" "$P"; do
+    PZA_TEST_THREADS=4 python3 pas/tests/check_low_memory.py "$l" tests/samples/mixed.zip & LM="$LM $!"
+  done
+  for p in $LM; do wait "$p" || { echo "FAIL: with little memory"; exit 1; }; done
+fi
+case "$LIBF" in *.dll)
+  L="$OUT/lowmem"; rm -rf "$L"; mkdir -p "$L"
+  ${CC:-cc} -O1 -static pas/tests/low_memory_win.c -o "$L/low_memory.exe" -lpsapi \
+    || { echo "FAIL: low_memory_win.c did not build"; exit 1; }
+  cp "$LIBF" "$L/lib.dll"; cp "$P" "$L/plugin.dll"
+  LM=
+  for d in "lib images 0 700000 14000" "plugin mixed 0 60000 4000"; do
+    # shellcheck disable=SC2086
+    set -- $d
+    cp "tests/samples/$2.zip" "$L/$1.zip"
+    (cd "$L" && ./low_memory.exe "$1.dll" "$1.zip" 4 "$3" "$4" "$5") & LM="$LM $!"
+  done
+  for p in $LM; do wait "$p" || { echo "FAIL: with little memory"; exit 1; }; done ;;
+esac
 # 7-Zip 23 or later (not p7zip, whose IUnknown differs): a copy with the
 # plugin in its Codecs folder (the same word size as the library), an
 # archive written and extracted. Linux: 7-Zip's package; Windows: the

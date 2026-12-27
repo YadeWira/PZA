@@ -19,7 +19,7 @@ library pza;
 
 uses
   {$ifdef unix}cthreads,{$endif}{$ifdef windows}pzaheap,{$endif}
-  SysUtils, pzaformat, pzacodec, pzaimage, pzasysinfo, pzafilter, pzareserve;
+  SysUtils, pzaformat, pzacodec, pzaimage, pzasysinfo, pzafilter, pjareserve;
 
 {$L pza7z.o}
 
@@ -91,9 +91,16 @@ begin
   end;
 end;
 
+{ for 7-Zip's coders: the first thing of a call from the host }
+function CoderAlloc(size: SizeUInt): Pointer; cdecl;
+begin
+  if not RoomForCall then Exit(nil);
+  Result := HostAlloc(size);
+end;
+
 procedure HostRelease(p: Pointer); cdecl;
 begin
-  FreeMem(p);
+  FreeOrLater(p);
 end;
 
 { bytes -> a fresh buffer for the caller, nil when there is no memory; one
@@ -137,7 +144,7 @@ function pzafilter_encode(read: TFilterRead; readCtx: Pointer; write: TFilterWri
   threads: LongInt): LongInt; cdecl; public name CSYM + 'pzafilter_encode';
 begin
   if not Assigned(read) or not Assigned(write) then Exit(PZA_E_ARG);
-  ArmReserve;
+  if not RoomForCall then Exit(PZA_E_MEMORY);
   try
     Result := FilterCode(FilterEncode(read, readCtx, write, writeCtx, Threads1to64(threads)));
   except
@@ -150,7 +157,7 @@ function pzafilter_decode(read: TFilterRead; readCtx: Pointer; write: TFilterWri
   threads: LongInt): LongInt; cdecl; public name CSYM + 'pzafilter_decode';
 begin
   if not Assigned(read) or not Assigned(write) then Exit(PZA_E_ARG);
-  ArmReserve;
+  if not RoomForCall then Exit(PZA_E_MEMORY);
   try
     Result := FilterCode(FilterDecode(read, readCtx, write, writeCtx, Threads1to64(threads)));
   except
@@ -166,8 +173,7 @@ end;
 
 { out and outSize are pointers, not out parameters, so that a null one is
   an error and not a crash }
-function pza_compress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
-                      threads: LongInt): LongInt; cdecl;
+function DoCompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt; threads: LongInt): LongInt;
 var a, c: TBytes; st: TPdaStats;
 begin
   if (output = nil) or (outSize = nil) then Exit(PZA_E_ARG);
@@ -175,7 +181,6 @@ begin
   if (input = nil) and (size > 0) then Exit(PZA_E_ARG);
   if (size = 0) or (QWord(size) > MAX_ORIGINAL) then Exit(PZA_E_NOT_TAKEN);
   CallThreads := Threads1to64(threads);
-  ArmReserve;
   try
     a := InBytes(input, size);
     c := PdaEncode(a, st);
@@ -191,8 +196,8 @@ begin
   end;
 end;
 
-function pza_decompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
-                        maxSize: SizeUInt; threads: LongInt): LongInt; cdecl;
+function DoDecompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                      maxSize: SizeUInt; threads: LongInt): LongInt;
 var c, a: TBytes; cap, declared: QWord; i: Integer;
 begin
   if (output = nil) or (outSize = nil) then Exit(PZA_E_ARG);
@@ -201,7 +206,6 @@ begin
   cap := MAX_ORIGINAL;
   if (maxSize > 0) and (QWord(maxSize) < cap) then cap := maxSize;
   CallThreads := Threads1to64(threads);
-  ArmReserve;
   try
     c := InBytes(input, size);
     if not PdaIsPda(c) then Exit(PZA_E_DATA);
@@ -220,9 +224,29 @@ begin
   end;
 end;
 
+{ the exports ask for a call's own memory first, and have no arrays among
+  their variables: those would use it before (pjareserve.RoomForCall) }
+function pza_compress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                      threads: LongInt): LongInt; cdecl;
+begin
+  if (output = nil) or (outSize = nil) then Exit(PZA_E_ARG);
+  output^ := nil; outSize^ := 0;
+  if not RoomForCall then Exit(PZA_E_MEMORY);
+  Result := DoCompress(input, size, output, outSize, threads);
+end;
+
+function pza_decompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                        maxSize: SizeUInt; threads: LongInt): LongInt; cdecl;
+begin
+  if (output = nil) or (outSize = nil) then Exit(PZA_E_ARG);
+  output^ := nil; outSize^ := 0;
+  if not RoomForCall then Exit(PZA_E_MEMORY);
+  Result := DoDecompress(input, size, output, outSize, maxSize, threads);
+end;
+
 procedure pza_free(p: Pointer); cdecl;
 begin
-  FreeMem(p);
+  FreeOrLater(p);
 end;
 
 function pza_filter_encode(read: TFilterRead; readCtx: Pointer; write: TFilterWrite; writeCtx: Pointer;
@@ -275,9 +299,10 @@ exports
   GetNumberOfMethods, GetMethodProperty, CreateDecoder, CreateEncoder, CreateObject, GetModuleProp;
 
 begin
+  InstallReserve({$ifdef windows}True{$endif});
   IsMultiThread := True;
   host7z.bstr := @MakeBstr;
-  host7z.alloc := @HostAlloc;
+  host7z.alloc := @CoderAlloc;
   host7z.release := @HostRelease;
   { 7-Zip on 32 bits: fewer, for the memory }
   host7z.threads := DefaultThreads;

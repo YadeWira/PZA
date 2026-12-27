@@ -35,7 +35,7 @@ unit pzafilter;
 
 interface
 
-uses SysUtils, ppadeflate, ppapreflate, pzadefl, pzapar, pzareserve;
+uses SysUtils, ppadeflate, ppapreflate, pzadefl, pzapar;
 
 type
   { pza.h's callbacks }
@@ -328,7 +328,6 @@ begin
       { a stream made to take more memory than there is: raw bytes }
       on EOutOfMemory do begin
         z := Default(TZStream);
-        ArmReserve;
         Inc(wasted, WASTE_BASE);
         Exit;
       end;

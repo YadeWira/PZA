@@ -85,7 +85,8 @@ begin
       try
         pool[made] := TRunThread.Create(True);
       except
-        on EThread do Break;
+        { no thread, or no memory for one: those there are do the work }
+        on Exception do Break;
       end;
       pool[made].run := r;
       pool[made].Start;

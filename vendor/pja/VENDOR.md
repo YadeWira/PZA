@@ -2,10 +2,10 @@
 
 ## The codec: `pas/`
 
-PJA (https://github.com/YadeWira/PJA), tag `v0.9.23`, commit `4cd5ae5`:
+PJA (https://github.com/YadeWira/PJA), tag `v0.9.25`, commit `227c84a`:
 pjacodec, PJA's codec stream, for the JPEG and JPEG-LS images inside a file
 (`pas/pzaimage.pas`), and what it uses (pjajpeg, pjajls, pjaj2k, pjamodel,
-pjaarith, pjastage, pjathread, pjablake3, pjav7; `pja.inc`, `pjacoef.inc`;
+pjaarith, pjastage, pjathread, pjareserve, pjablake3, pjav7; `pja.inc`, `pjacoef.inc`;
 `pjav7c.c pjav7c_loop.h pjasysc.c b3chunks.c`, built by
 `pas/build_imgc.sh`; PJA's `build_c.sh`, for its flags). MIT (`LICENSE`);
 `NOTICE` has the third-party notes. Not taken: the JPEG 2000 models

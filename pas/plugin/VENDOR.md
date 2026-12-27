@@ -35,6 +35,9 @@ One codec, index 0 of `zpaqstd_codecs_v1` (and `zpaqstd_codec_v1`), ABI 1:
   A change to either is a new codec name; `pza1` stays in the plugin to read.
 - No library and no C runtime. On Windows it takes its memory from the
   process heap (`pas/pzaheap.pas`).
+- With no memory left a call gives `ZS_ERR_MEMORY` (detect 0), and neither
+  ends the host nor damages its heap (`vendor/pja/pas/pjareserve.pas`, PJA's;
+  PZA 0.2.1 and earlier could do both).
 
 ## Building
 

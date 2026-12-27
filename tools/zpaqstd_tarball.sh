@@ -18,9 +18,10 @@ trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/$NAME"
 # PZA's units (not the command's, libpza's or the tests'), the plugin and
 # its ZPAQL sources, and the vendored PPA engine without its golden streams
-# nor PPA's PNG codec (the images are the command's and libpza's)
+# nor PPA's PNG codec (the images are the command's and libpza's),
+# and of PJA's units the one for a host with no memory left
 # shellcheck disable=SC2046
-git archive "$C" LICENSE NOTICE pas/plugin vendor/ppa \
+git archive "$C" LICENSE NOTICE pas/plugin vendor/ppa vendor/pja/LICENSE vendor/pja/pas/pjareserve.pas \
   $(git ls-tree --name-only "$C" pas/ | grep -E '\.(pas|inc|c|h)$|build_c\.sh$' | grep -v pzaimage) | tar -x -C "$W/$NAME" --exclude='vendor/ppa/tests' $(printf -- '--exclude=vendor/ppa/pas/%s ' ppacodec.pas ppapng.pas 'ppapix*' 'ppamodel*' 'ppafast*' 'ppastatic*' ppastage.pas ppacpu.pas)
 # nor what their notes say of the images
 sed -i '/^Image codecs$/,/^ZPAQL compiler$/{/^ZPAQL compiler$/!d}' "$W/$NAME/NOTICE"
