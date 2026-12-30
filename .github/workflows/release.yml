@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'the tag to build, as v0.2.1; empty: a rehearsal, nothing published'
+        description: 'the tag to build, as v0.3.0; empty: a rehearsal, nothing published'
         required: false
         default: ''
 
@@ -106,12 +106,11 @@ jobs:
             cp vendor/ppa/vendor/libdeflate/COPYING "$d/LICENSE-libdeflate"
             cp vendor/ppa/vendor/zopfli/COPYING "$d/LICENSE-zopfli"
             cp vendor/ppa/vendor/zlib-ng/LICENSE.md "$d/LICENSE-zlib-ng.md"
-          done
-          # and the JPEG codec PJA's (the plugin has no images)
-          for d in "$CLI" "$LIBP"; do
+            # and PJA's: its JPEG codec, and its unit for low memory in the plugin
             cp vendor/pja/LICENSE "$d/LICENSE-PJA"
-            cp vendor/pja/NOTICE "$d/NOTICE-PJA"
           done
+          # what PJA's JPEG codec carries (the plugin has no images)
+          for d in "$CLI" "$LIBP"; do cp vendor/pja/NOTICE "$d/NOTICE-PJA"; done
           for d in "$CLI" "$ZSP" "$LIBP"; do
             case $P in
               windows-*) 7z a -tzip -bso0 "dist/$d.zip" "$d" ;;
