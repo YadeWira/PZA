@@ -1,6 +1,6 @@
-# PPA 0.9.3: the deflate engine and the PNG codec, vendored
+# PPA 0.9.4: the deflate engine and the PNG codec, vendored
 
-PPA (https://github.com/YadeWira/PPA), tag `v0.9.3`, commit `c75474a`:
+PPA (https://github.com/YadeWira/PPA), tag `v0.9.4`, commit `56db30a`:
 the deflate engine (doc/PREFLATE.md of PPA, here as `PREFLATE.md`) and the
 PNG codec,
 copied as it is, not renamed, so that PPA's fixes come over as a clean
@@ -17,7 +17,8 @@ miniz, libdeflate, zlib-ng, zopfli, preflate's ideas).
   file (`pas/pzaimage.pas`), and what it uses more (ppapng, ppapixels,
   ppamodel, ppafast, ppastatic, ppastage, ppacpu; `ppapixc.c ppamodelc.c
   ppafastc.c ppastaticc.c`, built by `pas/build_imgc.sh`). It uses PJA's
-  units for a JNG's JPEG: `vendor/pja/pas`, one copy for both.
+  units for a JNG's JPEG, and pjareserve (memory for its threads to start):
+  `vendor/pja/pas`, one copy for both.
 - `vendor/libdeflate`, `vendor/zlib-ng`, `vendor/zopfli`: as PPA vendors them.
 - `tests/recipes`: the recipes' golden vectors.
 - `zpaql/deflate.zl` (PPA's `pas/plugin/zpaql/deflate.zl`): zlib's deflate

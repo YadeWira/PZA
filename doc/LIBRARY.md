@@ -35,6 +35,13 @@ or over a cap), `PZA_E_READ` and `PZA_E_WRITE` (a callback failed),
 function may be called from several threads at once; no exception leaves
 the library.
 
+With no memory left a call returns `PZA_E_MEMORY`; it neither ends your
+process nor damages its heap, as 0.2.1 and earlier could. One rare case is
+left, on Windows with several threads: FreePascal ends the process (exit
+code 226) when another thread takes the memory a new one needs to start. In
+our tests, a zip with images on 4 threads, it was about one call in 1,000,
+only with 2.8 to 2.9 MB left. With `threads` 1, libpza itself starts no thread.
+
 ## The filter
 
 In a solid block an archiver's compressor meets deflate's output, which it
@@ -123,5 +130,6 @@ trips, the stream the first release with the filter wrote
 (`tests/compat/filter1/`), damage and later versions, the filter on inputs cut short and read
 in pieces of 1 byte to 1 MiB on 1 and 4 threads (the same stream each
 time), callbacks that fail, four calls at once, inputs made to cost time or
-memory, and on Linux a process with no memory left. Where there is a 7-Zip of
+memory, and a process with little memory left (`pas/tests/check_low_memory.py`
+on Linux, `pas/tests/low_memory_win.c` on Windows). Where there is a 7-Zip of
 the library's word size, an archive of the samples through it and back.

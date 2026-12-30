@@ -12,6 +12,11 @@
    than it has. After the call, HeapValidate on the process heap, which is
    the library's too; then the same call without the limit. Up to 0.2.1
    some of these ended in a damaged heap. Writes <file>.st (the stream).
+   A process that ends with e2 (FreePascal's error 226, a thread without
+   memory for its threadvars) is run again, and fails if it does so three
+   times in a row: between giving a new thread its room and its taking it,
+   another thread may take it, which cannot be closed from here (one call in
+   a thousand or two, with 2.8 to 2.9 MB left). They are counted.
    Built with MinGW: gcc -O1 -static low_memory_win.c -lpsapi */
 #define _WIN32_WINNT 0x0601
 #define PSAPI_VERSION 1
@@ -21,7 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { OK, FAILED = 10, HEAP = 80, WRONG, AFTER, HANG, BROKEN = 90, PAR = 4, FINE = 200, FINE_TO = 8000 };
+enum { OK, FAILED = 10, HEAP = 80, WRONG, AFTER, HANG, BROKEN = 90, PAR = 4, FINE = 200, FINE_TO = 8000, NO_THREADVARS = 226 };
 
 typedef struct {
   int abi; const char *name, *library; int min_level, max_level;
@@ -92,6 +97,29 @@ static void limit(HANDLE job, long kb) {
   if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &l, sizeof l)) ExitProcess(BROKEN);
 }
 
+/* the call in a process of its own */
+static int start(char **argv, long kb, int back, PROCESS_INFORMATION *p) {
+  char line[2000]; STARTUPINFOA si = { sizeof si };
+  snprintf(line, sizeof line, "\"%s\" \"%s\" \"%s\" %d %ld 0 0 %d", argv[0], argv[1], argv[2], threads, kb, back);
+  /* out of a job this process may be in: before Windows 8 a process has one */
+  return CreateProcessA(NULL, line, NULL, NULL, FALSE, CREATE_BREAKAWAY_FROM_JOB, NULL, NULL, &si, p) ||
+         CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, p);
+}
+
+static DWORD ended(PROCESS_INFORMATION *p, double *cpu) {
+  DWORD code;
+  if (WaitForSingleObject(p->hProcess, 60000)) {
+    FILETIME a, b, k, u;
+    GetProcessTimes(p->hProcess, &a, &b, &k, &u);
+    *cpu = (k.dwLowDateTime + (double)u.dwLowDateTime) / 1e7;
+    TerminateProcess(p->hProcess, HANG);
+    WaitForSingleObject(p->hProcess, 5000);
+  }
+  GetExitCodeProcess(p->hProcess, &code);
+  CloseHandle(p->hProcess); CloseHandle(p->hThread);
+  return code;
+}
+
 static int child(const char *dll, int back, long kb) {
   void *out = NULL; size_t size = 0;
   HANDLE job = CreateJobObjectA(NULL, NULL);
@@ -127,32 +155,25 @@ int main(int argc, char **argv) {
   if (!f || fwrite(out, 1, size, f) != size || fclose(f)) return BROKEN;
 
   long from = atol(argv[4]), to = atol(argv[5]), step = atol(argv[6]);
-  int calls = 0, fitted = 0, bad = 0;
+  int calls = 0, fitted = 0, bad = 0, again = 0;
   for (int back = 0; back < 2; back++) {
     int calls0 = calls, fitted0 = fitted;
     for (long kb = from; kb <= to;) {
       PROCESS_INFORMATION p[PAR]; long at[PAR]; int n = 0;
       for (; n < PAR && kb <= to; n++, kb += kb < FINE_TO && step > FINE ? FINE : step) {
-        char line[2000]; STARTUPINFOA si = { sizeof si };
-        snprintf(line, sizeof line, "\"%s\" \"%s\" \"%s\" %d %ld 0 0 %d", argv[0], dll, file, threads, kb, back);
         at[n] = kb;
-        /* out of a job this process may be in: before Windows 8 a process has one */
-        if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, CREATE_BREAKAWAY_FROM_JOB, NULL, NULL, &si, &p[n]) &&
-            !CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &p[n])) {
-          printf("FAIL: no process, error %lu\n", GetLastError()); return 1;
-        }
+        if (!start(argv, kb, back, &p[n])) { printf("FAIL: no process, error %lu\n", GetLastError()); return 1; }
       }
       for (int i = 0; i < n; i++) {
-        DWORD code; double cpu = 0;
-        if (WaitForSingleObject(p[i].hProcess, 60000)) {
-          FILETIME a, b, k, u;
-          GetProcessTimes(p[i].hProcess, &a, &b, &k, &u);
-          cpu = (k.dwLowDateTime + (double)u.dwLowDateTime) / 1e7;
-          TerminateProcess(p[i].hProcess, HANG);
-          WaitForSingleObject(p[i].hProcess, 5000);
+        double cpu = 0;
+        DWORD code = ended(&p[i], &cpu);
+        for (int k = 0; k < 2 && code == NO_THREADVARS; k++) {
+          printf("again: %s, %s, %ld KB left: a thread without memory for its threadvars\n",
+                 file, back ? "decompress" : "compress", at[i]);
+          again++;
+          if (!start(argv, at[i], back, &p[i])) { printf("FAIL: no process, error %lu\n", GetLastError()); return 1; }
+          code = ended(&p[i], &cpu);
         }
-        GetExitCodeProcess(p[i].hProcess, &code);
-        CloseHandle(p[i].hProcess); CloseHandle(p[i].hThread);
         calls++;
         if (code == OK) { fitted++; continue; }
         if (code > FAILED && code < HEAP) continue;
@@ -171,7 +192,7 @@ int main(int argc, char **argv) {
              file, back ? "decompress" : "compress", threads, fitted - fitted0, calls - calls0);
     }
   }
-  printf("low memory, %s: %s, %d threads: %d calls, %d had enough, %d failures\n",
-         pza1 ? "plugin" : "libpza", file, threads, calls, fitted, bad);
+  printf("low memory, %s: %s, %d threads: %d calls, %d had enough, %d run again, %d failures\n",
+         pza1 ? "plugin" : "libpza", file, threads, calls, fitted, again, bad);
   return bad > 0;
 }

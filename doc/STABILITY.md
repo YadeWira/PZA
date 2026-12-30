@@ -60,7 +60,9 @@ payload, whose blocks are of a few KiB; `pza` itself cuts blocks only
 above 16 MiB.)
 
 `tests/compat/codec2/` holds files of codec version 2: JPEG (baseline,
-progressive, arithmetic, lossless) and PNG images, and a repeated one.
+progressive, arithmetic, lossless) and PNG images, and a repeated one
+(`images.zip.palette.pza` has PPA's version 9, a palette as its colours'
+differences).
 
 ## zpaq-std's pza1
 
