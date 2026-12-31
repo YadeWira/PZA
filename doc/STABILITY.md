@@ -43,7 +43,7 @@ zlib-ng stream has no recipe of version 7.
 A file with no JPEG or PNG inside is written as codec version 1, which
 every release reads; one with an image taken is version 2, which 0.2.1 and
 earlier refuse ("a payload of a later PZA"). What a release finds in a file
-may grow without a new version: after 0.3.0, the streams of PDF and SWF
+may grow without a new version: since 0.4.0, the streams of PDF and SWF
 files are segments like any other, and 0.3.0 extracts them.
 
 A number's meaning includes everything that decides the bytes: the zpaq
@@ -59,12 +59,12 @@ but 0, a stored file, and a recipe of each kind, encoder and version.
 the size and hash they carry. A later format adds its own folder and keeps
 this one. (`mixed.zip.blocks.pza` was put together from `test_format`'s
 payload, whose blocks are of a few KiB; `pza` itself cuts blocks only
-above 16 MiB.)
+above 16 MiB; `movie.swf.pza` is 0.4.0's.)
 
 `tests/compat/codec2/` holds files of codec version 2: JPEG (baseline,
 progressive, arithmetic, lossless) and PNG images, and a repeated one
 (`images.zip.palette.pza` has PPA's version 9, a palette as its colours'
-differences).
+differences; `doc.pdf.pza`, 0.4.0's, a PDF's streams and a JPEG).
 
 ## zpaq-std's pza1
 
