@@ -69,7 +69,7 @@ enum {
 const char *PZA_CALL pza_version(void);
 
 /* A file -> a .pza, verified by decoding it back. Any file is tried (a
-   zip or gzip gains most); PZA_E_NOT_TAKEN when PZA would only store it.
+   zip, gzip, PDF or SWF gains most); PZA_E_NOT_TAKEN when PZA would only store it.
    threads (1 to 64): for a file whose data pass 16 MiB, and for the JPEG and
    PNG images inside; the .pza is the same with any. On PZA_OK, *out holds *out_size bytes (fewer than
    in_size), to free with pza_free(). */

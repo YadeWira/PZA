@@ -42,11 +42,25 @@ last "$OUT/pza" t tests/compat/*/*.pza
 # the images in a zip: six taken (one of them a repeat); not the
 # cut ones, nor those that would not come out smaller than by the model
 "$OUT/pza" info tests/samples/images.zip | grep -q ', 6 images' || { "$OUT/pza" info tests/samples/images.zip | tail -1; echo 'FAIL: images.zip'; exit 1; }
+# a PDF's streams, each up to its own "endstream": seven taken, two that
+# are not whole refused (one of them cut, right before a good one), a JPEG
+"$OUT/pza" info tests/samples/doc.pdf | grep -q ', 7 streams, 1 images (2 not rebuilt)' || { "$OUT/pza" info tests/samples/doc.pdf | tail -1; echo 'FAIL: doc.pdf'; exit 1; }
+"$OUT/pza" info tests/samples/movie.swf | grep -q ', 1 streams' || { echo 'FAIL: movie.swf'; exit 1; }
+[ "$(wc -c < "$D/movie.swf.pza")" -lt "$(wc -c < tests/samples/movie.swf)" ] || { echo 'FAIL: movie.swf is only stored'; exit 1; }
+# a PDF of thousands of streams alike: smaller with none opened
+python3 -c "
+import sys, zlib
+s = zlib.compress(b'q 0.1 0 0 0.1 0 0 cm\nBT /F1 12 Tf (page) Tj ET\nQ\n' * 2)
+open(sys.argv[1], 'wb').write(b'%PDF-1.4\n' + b''.join(b'%d 0 obj<</Filter/FlateDecode>>stream\n' % i + s + b'\nendstream endobj\n' for i in range(3000)))" "$D/alike.pdf"
+"$OUT/pza" a -q --fast --no-sync "$D/alike.pdf" -o "$D/x/alike.pza" && "$OUT/pza" x -q --no-sync "$D/x/alike.pza" -o "$D/x/alike.pdf" \
+  && cmp -s "$D/alike.pdf" "$D/x/alike.pdf" && [ "$(wc -c < "$D/x/alike.pza")" -lt 5000 ] || { echo 'FAIL: alike.pdf'; exit 1; }
+rm "$D/alike.pdf" "$D/x/alike.pza" "$D/x/alike.pdf"
 # the reader without memory agrees with the parser
 "$OUT/tests/test_skim" vendor/ppa/tests/recipes/*.zlib
 # made to take memory: a zip of 300 MB of zeros (more than PZA opens for its
 # size: raw bytes), a gzip of
-# 2.4 million empty blocks, at its start and after 1 MB of bytes; on Linux with 1.5 GB
+# 2.4 million empty blocks, at its start and after 1 MB of bytes; a PDF whose
+# candidates each read on to its end and are refused there; on Linux with 1.5 GB
 # of address space, which 0.2.0 passed
 python3 - "$D" <<'PY'
 import sys, zipfile
@@ -61,6 +75,10 @@ random.seed(1)
 b = b''.join(b'\0' + (50000).to_bytes(2, 'little') + (15535).to_bytes(2, 'little') + random.randbytes(50000) for _ in range(20))
 with open(d + '/late.gz', 'wb') as f:
     f.write(b'\x1f\x8b\x08\0\0\0\0\0\0\3' + b + four * 600000 + b'\3\0' + bytes(8))
+u = b'stream\n\x78\1'
+one = b'\0' + (48 + 1).to_bytes(2, 'little') + (65535 - 49).to_bytes(2, 'little') + random.randbytes(40) + u
+with open(d + '/chain.pdf', 'wb') as f:
+    f.write(b'%PDF-1.4\n' + u + one * 18000 + b'\7')
 # images of a few KB that declare hundreds of MB: a flat PNG, one with a
 # second IHDR, a tall interlaced one, a JPEG whose height comes in a DNL
 import struct, zlib
@@ -78,7 +96,7 @@ with zipfile.ZipFile(d + '/pixels.zip', 'w') as f:
     f.writestr('tall', S + ihdr(64, 40000000, 1, 1) + ch(b'IDAT', z) + ch(b'teXt', random.randbytes(300000)) + E)
     for i in range(4): f.writestr('dnl%d' % i, j[:-2] + seg(0xFE, b'%d' % i) + j[-2:])
 PY
-for n in zeros.zip blocks.gz late.gz pixels.zip; do
+for n in zeros.zip blocks.gz late.gz pixels.zip chain.pdf; do
   ( [ "$(uname -s)" != Linux ] || ulimit -v 1500000
     "$OUT/pza" a -q --fast --no-sync -th 1 "$D/$n" -o "$D/x/$n.pza" && "$OUT/pza" x -q --no-sync -th 1 "$D/x/$n.pza" -o "$D/x/$n" ) \
     && cmp -s "$D/$n" "$D/x/$n" || { echo "FAIL: $n, made to take memory"; exit 1; }

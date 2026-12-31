@@ -62,7 +62,9 @@ ends, and is taken when a recipe gives the same bits back (checked) and the
 recipe is at most 32 bytes and an eighth of the stream. Everything else,
 the headers included, goes through as it is. Not taken: streams of more
 than 256 MiB, or that hold more than that; shorter than 32 bytes, or of
-blocks of less than 16 bytes on average; bare zlib streams (PNG, PDF, git objects), which have no signature to look for.
+blocks of less than 16 bytes on average; bare zlib
+streams (PNG, PDF, SWF, git objects), which have no signature to look for
+(`pza_compress` does open PDF and SWF files).
 
 ### The stream
 

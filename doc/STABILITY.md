@@ -40,9 +40,11 @@ Described at the top of `pas/pzaformat.pas` (the header) and
 A recipe carries the lowest version that can say it, so a file with no
 zlib-ng stream has no recipe of version 7.
 
-A file with no JPEG or PNG inside is written as codec version 1, the same
-bytes as 0.2.1's; one with an image taken is version 2, which 0.2.1 and
-earlier refuse ("a payload of a later PZA").
+A file with no JPEG or PNG inside is written as codec version 1, which
+every release reads; one with an image taken is version 2, which 0.2.1 and
+earlier refuse ("a payload of a later PZA"). What a release finds in a file
+may grow without a new version: after 0.3.0, the streams of PDF and SWF
+files are segments like any other, and 0.3.0 extracts them.
 
 A number's meaning includes everything that decides the bytes: the zpaq
 models `-m4` and `-m5` as libzpaq 7.12 computes them (a block's own header

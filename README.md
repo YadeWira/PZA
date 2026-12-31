@@ -2,8 +2,8 @@
 
 **packZIP Algorithm**: lossless recompression of **deflate** streams, the
 compression inside **zip** archives (and jar, apk, cbz, docx, odt, epub,
-kra...), **gzip** files and bare **zlib** streams, in FreePascal, with a
-small C part; no libraries. The successor of packZIP: a new codec and
+kra...), **gzip** files, bare **zlib** streams, **PDF** and **SWF**, in
+FreePascal, with a small C part; no libraries. The successor of packZIP: a new codec and
 format of its own (it does not read packZIP's `.pz` files), smaller and
 verified before anything is written.
 
@@ -38,7 +38,7 @@ comes back byte for byte, and nothing is written unless it verified.
 | [PAIA](https://github.com/YadeWira/PAIA) | animated images (GIF, WebP, FLI/FLC, ANI, ...) | (new) |
 | [POA](https://github.com/YadeWira/POA) | Ogg (Vorbis, Opus, FLAC, Speex, Theora) | (new) |
 | [PDA](https://github.com/YadeWira/PDA) | documents (PDF, Office, OpenDocument, EPUB, CHM, ...) | (new) |
-| **PZA** | deflate streams: zip, gzip, zlib | packZIP |
+| **PZA** | deflate streams: zip, gzip, zlib, PDF, SWF | packZIP |
 | [PEA](https://github.com/YadeWira/PEA) | executables (PE, ELF, Mach-O), UPX-packed or not | (new) |
 
 | Cousin | What it does | Why a cousin |
@@ -53,6 +53,10 @@ comes back byte for byte, and nothing is written unless it verified.
 - **gzip**: every member, with its name, comment, extra field and header
   CRC (`.gz`, `.tgz`, `.svgz`, `.pack.gz`...).
 - **zlib**: a stream at the start of a file (a bare `.zlib`, a git object).
+- **PDF**: the FlateDecode streams kept as binary (not encrypted, nor in
+  ASCII85 or hexadecimal besides).
+- **SWF**: a compressed movie (`CWS`); what it holds deflated inside stays
+  so.
 - **Who wrote the stream**: zlib at any setting, and its flushes along
   the stream; miniz, libdeflate, zlib-ng, zopfli (up to 64 KiB); other encoders
   (7-Zip, Info-ZIP, PKZIP, .NET...) through a predictor and its
@@ -111,7 +115,7 @@ gzip set and on the archives that hold JPEG, PNG or other archives,
 28 files against PZA's 40. These are 0.1.0's figures, which did not open
 the images inside; now it does (83 zip files of the sample corpus, half
 of them with images: 11.2% smaller than 0.2.1 with `--fast`), but not the
-archives inside an archive.
+archives, PDFs or SWFs inside an archive.
 PZA is by far the slowest: its model is zpaq `-m5`'s, it searches each
 stream's recipe, and it decodes its own output before writing.
 
